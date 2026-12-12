@@ -13,6 +13,8 @@ final class AppSettings: ObservableObject {
         static let method = "focusMethod"
         static let excludedApps = "excludedApps"
         static let hotkeyEnabled = "hotkeyEnabled"
+        static let toggleKeyCode = "toggleKeyCode"
+        static let toggleModifiers = "toggleModifiers"
         static let pauseWithOption = "pauseWithOption"
         static let typingGuard = "typingGuard"
         static let typingGuardMs = "typingGuardMs"
@@ -38,6 +40,18 @@ final class AppSettings: ObservableObject {
     @Published var hotkeyEnabled: Bool {
         didSet { defaults.set(hotkeyEnabled, forKey: Key.hotkeyEnabled) }
     }
+    /// Aç/kapa kısayolu (varsayılan ⌃⌥F).
+    @Published var toggleShortcut: KeyShortcut {
+        didSet {
+            defaults.set(toggleShortcut.keyCode, forKey: Key.toggleKeyCode)
+            defaults.set(toggleShortcut.modifiers, forKey: Key.toggleModifiers)
+        }
+    }
+    /// Ayarlar penceresinde yeni kısayol kaydedilirken true; bu sırada eski kısayol geçici olarak kaldırılır
+    /// (yoksa aynı tuşlara basınca kaydedici yerine kısayol tetiklenirdi).
+    @Published var isRecordingShortcut = false
+    /// Kısayol kaydedilemediyse (başka bir uygulama kullanıyorsa) ayarlar penceresinde gösterilen hata.
+    @Published var hotkeyError: String?
     @Published var pauseWithOption: Bool {
         didSet { defaults.set(pauseWithOption, forKey: Key.pauseWithOption) }
     }
@@ -63,6 +77,8 @@ final class AppSettings: ObservableObject {
             Key.method: FocusMethod.auto.rawValue,
             Key.excludedApps: [String](),
             Key.hotkeyEnabled: true,
+            Key.toggleKeyCode: KeyShortcut.defaultToggle.keyCode,
+            Key.toggleModifiers: KeyShortcut.defaultToggle.modifiers,
             Key.pauseWithOption: true,
             Key.typingGuard: true,
             Key.typingGuardMs: 500,
@@ -73,6 +89,9 @@ final class AppSettings: ObservableObject {
         method = FocusMethod(rawValue: defaults.string(forKey: Key.method) ?? "") ?? .auto
         excludedApps = defaults.stringArray(forKey: Key.excludedApps) ?? []
         hotkeyEnabled = defaults.bool(forKey: Key.hotkeyEnabled)
+        let storedShortcut = KeyShortcut(keyCode: defaults.integer(forKey: Key.toggleKeyCode),
+                                         modifiers: defaults.integer(forKey: Key.toggleModifiers))
+        toggleShortcut = storedShortcut.isValid ? storedShortcut : .defaultToggle
         pauseWithOption = defaults.bool(forKey: Key.pauseWithOption)
         typingGuard = defaults.bool(forKey: Key.typingGuard)
         typingGuardMs = defaults.integer(forKey: Key.typingGuardMs)

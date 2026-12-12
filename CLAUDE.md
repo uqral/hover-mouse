@@ -62,7 +62,8 @@ The pieces below only make sense together:
   - The delay is changed only through `setDelay`, which clamps it to 0–2000 ms.
   - The quadratic slider mapping (`sliderPosition`/`delay(forSliderPosition:)`) is shared by the AppKit `DelayMenuView` and SwiftUI's `DelayEditor`.
   - Also handles launch at login through `SMAppService.mainApp`.
-- **`AppDelegate`**: the status item, the AX-trust prompt and polling, and the ⌃⌥F `HotKey` (Carbon `RegisterEventHotKey`).
+- **`AppDelegate`**: the status item, the AX-trust prompt and polling, and the toggle `HotKey` (Carbon `RegisterEventHotKey`).
+  - The toggle shortcut is a `KeyShortcut` (Carbon key code + Carbon modifier bits, default ⌃⌥F) stored in `AppSettings.toggleShortcut`. It needs ⌘, ⌃ or ⌥ unless it is an F key. The hot key is re-registered whenever `hotkeyEnabled`, `toggleShortcut` or `isRecordingShortcut` changes; while the settings window records a new shortcut, the old one is unregistered so pressing it reaches the recorder. A registration failure is shown in settings through `hotkeyError`.
   - The menu is rebuilt on every open in `menuNeedsUpdate`.
   - Combine sinks connect settings to the controller and the icon.
   - `@Published` emits *before* the value is set. Sinks must use the emitted value, not re-read the property.
@@ -92,7 +93,7 @@ The pieces below only make sense together:
 
 - With VS Code (Electron) the verification sometimes showed `uygulama ✓ pencere ✗`. Since 0.3.0 such a case retries once by setting the app's `AXFocusedWindow` (logged as `pencere tekrar`); check the log to see whether that fixes it.
 - The launcher-panel owner names (`Spotlight`, `Raycast`, `Alfred`, `LaunchBar`) are not yet confirmed with `probe` on macOS 27.
-- Optional ideas not built yet: a user-defined toggle shortcut, and an on-screen notice when the shortcut toggles.
+- Optional idea not built yet: an on-screen notice when the shortcut toggles.
 
 ## Branding
 
