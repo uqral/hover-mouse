@@ -15,10 +15,13 @@ final class HoverController {
         didSet {
             guard enabled != oldValue else { return }
             cancelPending()
-            if enabled { record(hit(at: WindowHitTester.mouseLocation()).key) }
+            updateMonitors()  // açılırken imlecin altındaki pencereyi başlangıç olarak kaydeder
             Log.info(enabled ? "Etkinleştirildi" : "Kapatıldı")
         }
     }
+
+    /// `start()` çağrıldı mı (Erişilebilirlik izni geldikten sonra).
+    private var running = false
 
     private var delay: TimeInterval { Double(settings.delayMs) / 1000 }
 
@@ -28,7 +31,18 @@ final class HoverController {
     private var settledKey: CGWindowID = 0
     /// ⌥ basılı olduğu için atlanan pencere: ⌥ bırakılıp fare biraz oynatılınca odak ona geçebilsin.
     private var skippedKey: CGWindowID = 0
-    private var pending: DispatchWorkItem?
+    /// Sayacın dolacağı an (CACurrentMediaTime). nil: bekleyen sayaç yok.
+    /// Her harekette yalnız bu sayı güncellenir; tek bir zamanlayıcı yeniden kullanılır.
+    private var deadline: CFTimeInterval?
+    /// Zamanlayıcı kurulu mu? Kuruluyken yeni hareket onu yeniden kurmaz: zamanlayıcı
+    /// dolunca `deadline` henüz gelmediyse kalan süre için kendini yeniden kurar.
+    private var timerArmed = false
+    private lazy var timer: DispatchSourceTimer = {
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.setEventHandler { [weak self] in self?.timerFired() }
+        t.resume()
+        return t
+    }()
     /// Sayacın başladığı nokta. Bundan küçük oynamalar (touchpad titremesi) hareket sayılmaz.
     private var anchor: CGPoint?
     private let jitterTolerance: CGFloat = 3
@@ -40,11 +54,29 @@ final class HoverController {
     private var movementStart: CFTimeInterval = 0
 
     func start() {
+        guard !running else { return }
+        running = true
+        updateMonitors()
+    }
+
+    /// Dinleyiciler yalnız etkinken kurulu: kapalıyken uygulamaya hiç fare olayı gelmez (sıfır yük).
+    private func updateMonitors() {
+        if running && enabled {
+            installMonitors()
+        } else if !monitors.isEmpty {
+            for m in monitors { NSEvent.removeMonitor(m) }
+            monitors.removeAll()
+            Log.info("Fare izleme durdu")
+        }
+    }
+
+    private func installMonitors() {
         guard monitors.isEmpty else { return }
         record(hit(at: WindowHitTester.mouseLocation()).key)
         let moves: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
         if let m = NSEvent.addGlobalMonitorForEvents(matching: moves, handler: { [weak self] event in
-            self?.mouseMoved(to: event.cgEvent?.location)
+            // event.cgEvent her olayda yeni bir CGEvent kopyası üretir; konumu doğrudan okuyoruz.
+            self?.mouseMoved(to: WindowHitTester.cgPoint(fromCocoa: NSEvent.mouseLocation))
         }) { monitors.append(m) }
         // Kullanıcı kendisi tıklarsa bekleyen odaklamayı iptal et (tıklama zaten odaklar).
         // Bırakma da iptal eder: sürüklemenin sonu "fare durdu" sayılmaz. Bırakınca açılan
@@ -60,22 +92,39 @@ final class HoverController {
     // MARK: - Fare hareketi
 
     /// Her harekette sayaç baştan başlar; yani sayaç ancak fare durunca dolabilir.
-    private func mouseMoved(to location: CGPoint?) {
-        guard enabled, let point = location ?? WindowHitTester.mouseLocation() else { return }
-        if pending == nil {
+    /// Bu fonksiyon fare hareket ettikçe saniyede yüzlerce kez çağrılır: içinde bellek ayırma,
+    /// pencere listesi ya da günlük yazımı olmamalı.
+    private func mouseMoved(to point: CGPoint) {
+        guard enabled else { return }
+        let now = CACurrentMediaTime()
+        if deadline == nil {
             // Fare duruyordu ve şimdi hareket etmeye başladı.
-            movementStart = CACurrentMediaTime()
+            movementStart = now
             restPoint = lastPoint ?? point
         }
         lastPoint = point
-        if pending != nil, let anchor, hypot(point.x - anchor.x, point.y - anchor.y) < jitterTolerance {
+        if deadline != nil, let anchor, hypot(point.x - anchor.x, point.y - anchor.y) < jitterTolerance {
             return  // titreme: sayaç devam etsin
         }
         anchor = point
-        pending?.cancel()
-        let item = DispatchWorkItem { [weak self] in self?.settled() }
-        pending = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+        deadline = now + delay
+        if !timerArmed { arm(after: delay) }
+    }
+
+    private func arm(after seconds: TimeInterval) {
+        timerArmed = true
+        timer.schedule(deadline: .now() + max(seconds, 0), leeway: .milliseconds(5))
+    }
+
+    private func timerFired() {
+        timerArmed = false
+        guard let deadline else { return }  // iptal edildi
+        let remaining = deadline - CACurrentMediaTime()
+        if remaining > 0.002 {
+            arm(after: remaining)  // fare bu arada yine kıpırdadı: kalan süre kadar bekle
+            return
+        }
+        settled()
     }
 
     /// Farenin bu hareketten önce durduğu yerdeki pencere değiştiyse orası yeni başlangıç sayılır.
@@ -98,9 +147,9 @@ final class HoverController {
         skippedKey = 0
     }
 
+    /// Zamanlayıcı kurulu kalabilir; dolduğunda `deadline` nil olduğu için hiçbir şey yapmaz.
     private func cancelPending() {
-        pending?.cancel()
-        pending = nil
+        deadline = nil
         anchor = nil
     }
 
@@ -120,7 +169,7 @@ final class HoverController {
     // MARK: - Fare durdu
 
     private func settled() {
-        pending = nil
+        deadline = nil
         anchor = nil
         guard enabled else { return }
 

@@ -21,7 +21,7 @@ There is no Xcode, only the Command Line Tools. There is no SwiftPM package eith
 ./scripts/make-app-icon.sh [png]   # logo PNG → branding/app-icon-1024.png + Resources/AppIcon.icns
 ```
 
-- Runtime log: `~/Library/Logs/HoverMouse.log`. Every focus attempt logs each AX step and a `doğrulama: uygulama ✓/✗ pencere ✓/✗` verification line. Read it to judge behavior.
+- Runtime log: `~/Library/Logs/HoverMouse.log` (rotated to `HoverMouse.old.log` past 1 MB, also while running). Every focus attempt logs each AX step and a `doğrulama: uygulama ✓/✗ pencere ✓/✗` verification line. Read it to judge behavior.
 - Launch flag `--show-settings` opens the settings window at startup.
 - Any file in `Sources/` is compiled into the app. Standalone tools go elsewhere, like `tools/make-icon.swift`.
 
@@ -67,7 +67,8 @@ The pieces below only make sense together:
   - Combine sinks connect settings to the controller and the icon.
   - `@Published` emits *before* the value is set. Sinks must use the emitted value, not re-read the property.
 - **`HoverController`**: the core timing logic.
-  - Global `NSEvent` monitors listen for moves and drags. Every move restarts a `DispatchWorkItem` timer; moves under 3 px from the anchor are treated as trackpad jitter and ignored. So `settled()` runs only after the mouse has been still for the delay. No hit-testing happens while the mouse is moving.
+  - Global `NSEvent` monitors listen for moves and drags. They are installed only while enabled; when disabled the app gets no mouse events at all.
+  - Every move pushes `deadline` forward; moves under 3 px from the anchor are treated as trackpad jitter and ignored. One reused `DispatchSourceTimer` fires at the old deadline and re-arms itself for the remainder, so the hot path allocates nothing (no per-event `DispatchWorkItem`/`asyncAfter`, no `event.cgEvent` copy). So `settled()` runs only after the mouse has been still for the delay. No hit-testing happens while the mouse is moving.
   - `settledKey` holds the window ID where the mouse last settled. Focus changes only when the mouse settles in a *different* window. This is why a ⌘Tab switch survives nudging the mouse.
   - `rebaseIfChanged`: when the mouse starts moving, its rest point is stored. At the next settle (not at movement start, when a transient overlay such as Shottr's full-screen selection layer may still be up), the window now under that rest point is compared with `settledKey`. If it differs, something changed without the mouse moving (Shottr's capture window, a closed window, ⌘Tab, a Space switch), so that window becomes the new `settledKey` and a nudge won't steal focus.
   - Mouse-up cancels the pending timer like mouse-down does, so the end of a drag never counts as a settle.
