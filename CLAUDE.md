@@ -1,0 +1,93 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+**Hover Mouse**: a macOS menu bar app (AppKit + a SwiftUI settings window) that gives "focus follows mouse" with a delay. When the pointer *stops* over a different window and stays still for `delayMs`, that window is raised and focused, as if it had been clicked. No synthetic click is sent. Target: Apple Silicon, macOS 14+ (developed on macOS 27.2). The app is for personal use: it is unsandboxed and not for the App Store.
+
+The user works in Turkish. UI strings, log messages and code comments are Turkish; keep them that way.
+
+## Build and run
+
+There is no Xcode, only the Command Line Tools. There is no SwiftPM package either: `build.sh` calls `swiftc` directly on `Sources/*.swift` and assembles the `.app` bundle by hand. There are no tests and no linter.
+
+```bash
+./build.sh                      # compile + sign → build/Hover Mouse.app
+./build.sh install              # (= run) also copies to /Applications/Hover Mouse.app, kills and relaunches it
+./build.sh probe [--all]        # print what the hit-tester sees under the cursor (needs no permission)
+./scripts/create-signing-cert.sh   # one-time: creates "Hover Mouse Local Signing" in the login keychain
+./scripts/make-app-icon.sh [png]   # logo PNG → branding/app-icon-1024.png + Resources/AppIcon.icns
+```
+
+- Runtime log: `~/Library/Logs/HoverMouse.log`. Every focus attempt logs each AX step and a `doğrulama: uygulama ✓/✗ pencere ✓/✗` verification line. Read it to judge behavior.
+- Launch flag `--show-settings` opens the settings window at startup.
+- Any file in `Sources/` is compiled into the app. Standalone tools go elsewhere, like `tools/make-icon.swift`.
+
+### Working from Claude Code's Bash sandbox
+
+- The `swiftc`/`xcrun` shims fail in the sandbox. For compile checks, call the toolchain directly with ad-hoc signing:
+  `SWIFTC=/Library/Developer/CommandLineTools/usr/bin/swiftc SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX27.2.sdk SIGN_ID=- ./build.sh`
+- Do not install an ad-hoc-signed build. Run `./build.sh install` in the user's terminal, outside the sandbox. There it signs with the keychain certificate and can write to `/Applications`.
+- The following do not work inside the sandbox:
+  - WindowServer access: `probe` reports 0 windows.
+  - `open`.
+  - `sips` and `iconutil`, which need a temp dir under `/var/folders`.
+
+## Signing and the Accessibility permission
+
+The app needs only the Accessibility permission. In macOS 27 System Settings it is listed under "Device Control and Data Access".
+
+- TCC ties the grant to the designated requirement: `identifier "com.hovermouse.HoverMouse" and certificate leaf = H"…"`.
+- With ad-hoc signing, the grant breaks on every rebuild. The self-signed certificate keeps it across rebuilds.
+- Changing the bundle id or the certificate means the user has to grant the permission again.
+- `codesign --verify --strict` reports `CSSMERR_TP_NOT_TRUSTED`. This is expected and harmless.
+- If the user removes the app from the list, relaunching it shows the system prompt, which adds it back.
+
+## Architecture
+
+The pieces below only make sense together:
+
+- **`AppSettings`**: the single `ObservableObject`, persisted to `UserDefaults`.
+  - Shared by the menu, the SwiftUI settings window and `HoverController`.
+  - The delay is changed only through `setDelay`, which clamps it to 0–2000 ms.
+  - The quadratic slider mapping (`sliderPosition`/`delay(forSliderPosition:)`) is shared by the AppKit `DelayMenuView` and SwiftUI's `DelayEditor`.
+  - Also handles launch at login through `SMAppService.mainApp`.
+- **`AppDelegate`**: the status item, the AX-trust prompt and polling, and the ⌃⌥F `HotKey` (Carbon `RegisterEventHotKey`).
+  - The menu is rebuilt on every open in `menuNeedsUpdate`.
+  - Combine sinks connect settings to the controller and the icon.
+  - `@Published` emits *before* the value is set. Sinks must use the emitted value, not re-read the property.
+- **`HoverController`**: the core timing logic.
+  - Global `NSEvent` monitors listen for moves and drags. Every move restarts a `DispatchWorkItem` timer; moves under 3 px from the anchor are treated as trackpad jitter and ignored. So `settled()` runs only after the mouse has been still for the delay. No hit-testing happens while the mouse is moving.
+  - `settledKey` holds the window ID where the mouse last settled. Focus changes only when the mouse settles in a *different* window. This is why a ⌘Tab switch survives nudging the mouse.
+  - `rebaseIfChanged`: when the mouse starts moving, its rest point is stored. At the next settle (not at movement start, when a transient overlay such as Shottr's full-screen selection layer may still be up), the window now under that rest point is compared with `settledKey`. If it differs, something changed without the mouse moving (Shottr's capture window, a closed window, ⌘Tab, a Space switch), so that window becomes the new `settledKey` and a nudge won't steal focus.
+  - Mouse-up cancels the pending timer like mouse-down does, so the end of a drag never counts as a settle.
+  - The order of the skip rules in `settled()` matters:
+    - mouse button held → record the settle spot, don't focus;
+    - ⌥ held → skip *without* recording (kept in `skippedKey`, which `rebaseIfChanged` leaves alone), so a nudge after ⌥ is released still focuses;
+    - menu open, a Spotlight/Raycast/Alfred panel on screen, or a key pressed within `typingGuardMs` before the movement started → skip and record;
+    - then skip own windows and an excluded frontmost or target app.
+  - The hit-test runs on the main thread. All AX work (the already-focused check, focusing, verification) runs on `Focuser.queue`.
+- **`WindowHitTester`**: walks `CGWindowListCopyWindowInfo` from front to back, using top-left global coordinates from `CGEvent.location`. `role(of:)` sorts windows into three groups:
+  - **candidate**: layer 0, at least 100×50 (smaller layer-0 helper windows pass through).
+  - **blocker**: pop-up menu layer, main menu or status layer, owner `Dock`, or a non-zero-layer window of the frontmost app.
+  - **pass-through**: high-layer windows of background apps, negative layers, alpha 0.
+
+  Pass-through exists because overlay apps (the user runs **DynamicLake Pro**, which covers the top of the screen) would otherwise block focusing near title bars.
+- **`Focuser`**: matches the CG window to its AX window, through private `_AXUIElementGetWindow` (looked up with `dlsym`) or by frame. It then sets `AXMain` → `AXRaise` → the app's `AXFrontmost` → `AXRaise` again, and verifies the result after 120 ms.
+  - The `auto` method falls back to SkyLight private APIs (`_SLPSSetFrontProcessWithOptions` and `SLPSPostEventRecordTo`, the yabai technique) when the app did not come to the front.
+  - On macOS 27.2 the plain AX path has always succeeded so far.
+  - All private symbols are looked up at runtime and degrade to nil.
+
+## Known issues / next steps
+
+- With VS Code (Electron) the verification sometimes showed `uygulama ✓ pencere ✗`. Since 0.3.0 such a case retries once by setting the app's `AXFocusedWindow` (logged as `pencere tekrar`); check the log to see whether that fixes it.
+- The launcher-panel owner names (`Spotlight`, `Raycast`, `Alfred`, `LaunchBar`) are not yet confirmed with `probe` on macOS 27.
+- Optional ideas not built yet: a user-defined toggle shortcut, and an on-screen notice when the shortcut toggles.
+
+## Branding
+
+- `branding/` holds the 5 Codex-generated icon concepts. The chosen one is `icon-5-glass.png`, and its cleaned version is `app-icon-1024.png`.
+- They were generated with the Codex CLI bundled in the ChatGPT app:
+  `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex exec --skip-git-repo-check -s workspace-write - < branding/codex-prompt.md`
+- The menu bar keeps a monochrome SF Symbol; the app icon is only for Finder, the Dock and the permission lists.

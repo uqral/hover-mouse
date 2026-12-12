@@ -1,0 +1,165 @@
+import AppKit
+import ApplicationServices
+import Combine
+
+/// Menü çubuğu simgesi, menü, kısayol ve izin akışı.
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var statusItem: NSStatusItem!
+    private let settings = AppSettings()
+    private lazy var controller = HoverController(settings: settings)
+    private lazy var settingsWindow = SettingsWindowController(settings: settings)
+    private var hotKey: HotKey?
+    private var trustTimer: Timer?
+    private var started = false
+    private var cancellables = Set<AnyCancellable>()
+
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Log.start()
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let menu = NSMenu()
+        menu.delegate = self  // içerik her açılışta menuNeedsUpdate'te kurulur
+        statusItem.menu = menu
+
+        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        let trusted = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+        Log.info("──── Hover Mouse \(version) başladı ────")
+        Log.info("macOS \(ProcessInfo.processInfo.operatingSystemVersionString) | bekleme=\(settings.delayMs) ms "
+            + "| yöntem=\(settings.method.rawValue) | hariç=\(settings.excludedApps.count) "
+            + "| yazarken=\(settings.typingGuard ? "\(settings.typingGuardMs) ms" : "kapalı") "
+            + "| başlatıcı koruması=\(settings.protectLaunchers) | erişilebilirlik izni=\(trusted)")
+
+        // Ayar değişikliklerini denetleyiciye ve simgeye yansıt.
+        // (@Published yeni değeri atamadan hemen önce yayınlar; bu yüzden gelen değer kullanılır.)
+        settings.$enabled.dropFirst().sink { [weak self] on in
+            guard let self else { return }
+            if self.started { self.controller.enabled = on }
+            self.updateStatusIcon(enabled: on)
+        }.store(in: &cancellables)
+        settings.$hotkeyEnabled.sink { [weak self] on in
+            self?.configureHotKey(on)
+        }.store(in: &cancellables)
+
+        if trusted {
+            startController()
+        } else {
+            Log.info("Erişilebilirlik izni bekleniyor…")
+            trustTimer = Timer.scheduledTimer(timeInterval: 1, target: self,
+                                              selector: #selector(checkTrust), userInfo: nil, repeats: true)
+        }
+        updateStatusIcon(enabled: settings.enabled)
+
+        if CommandLine.arguments.contains("--show-settings") { showSettings() }
+    }
+
+    @objc private func checkTrust() {
+        guard AXIsProcessTrusted() else { return }
+        trustTimer?.invalidate()
+        trustTimer = nil
+        Log.info("Erişilebilirlik izni verildi")
+        startController()
+        updateStatusIcon(enabled: settings.enabled)
+    }
+
+    private func startController() {
+        controller.start()
+        started = true
+        controller.enabled = settings.enabled
+    }
+
+    private func configureHotKey(_ on: Bool) {
+        hotKey = nil
+        guard on else { return }
+        hotKey = HotKey.toggleShortcut { [weak self] in
+            guard let self else { return }
+            self.settings.enabled.toggle()
+            Log.info("Kısayol ⌃⌥F → \(self.settings.enabled ? "açık" : "kapalı")")
+        }
+        if hotKey == nil {
+            Log.info("⌃⌥F kısayolu kaydedilemedi (başka bir uygulama kullanıyor olabilir)")
+        }
+    }
+
+    private func updateStatusIcon(enabled: Bool) {
+        let symbol: String
+        if !AXIsProcessTrusted() {
+            symbol = "exclamationmark.triangle"
+        } else {
+            symbol = enabled ? "cursorarrow.rays" : "cursorarrow"
+        }
+        statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Hover Mouse")
+    }
+
+    // MARK: - Menü
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let trusted = AXIsProcessTrusted()
+
+        let header = NSMenuItem(title: "Hover Mouse \(version)", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+
+        if !trusted {
+            menu.addItem(.separator())
+            menu.addItem(item("Erişilebilirlik izni ver…", #selector(openAccessibilitySettings)))
+        }
+        menu.addItem(.separator())
+
+        let toggle = item("Etkin", #selector(toggleEnabled))
+        toggle.state = settings.enabled ? .on : .off
+        toggle.isEnabled = trusted
+        if settings.hotkeyEnabled && hotKey != nil {
+            toggle.keyEquivalent = "f"
+            toggle.keyEquivalentModifierMask = [.control, .option]
+        }
+        menu.addItem(toggle)
+        menu.addItem(.separator())
+
+        let delayView = DelayMenuView(ms: settings.delayMs)
+        delayView.onChange = { [weak self] ms, finished in
+            self?.settings.setDelay(ms)
+            if finished { Log.info("Bekleme: \(ms) ms") }
+        }
+        let delayItem = NSMenuItem()
+        delayItem.view = delayView
+        menu.addItem(delayItem)
+        menu.addItem(.separator())
+
+        menu.addItem(item("Ayarlar…", #selector(showSettings), key: ","))
+        menu.addItem(item("Günlüğü göster", #selector(showLog)))
+        menu.addItem(item("Çık", #selector(quit), key: "q"))
+    }
+
+    private func item(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        i.target = self
+        return i
+    }
+
+    @objc private func toggleEnabled() {
+        settings.enabled.toggle()
+    }
+
+    @objc private func showSettings() {
+        settingsWindow.show()
+    }
+
+    @objc private func openAccessibilitySettings() {
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func showLog() {
+        NSWorkspace.shared.open(Log.fileURL)
+    }
+
+    @objc private func quit() {
+        Log.info("Çıkış")
+        NSApp.terminate(nil)
+    }
+}

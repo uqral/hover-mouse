@@ -1,0 +1,9 @@
+# Derleme çıktısı
+build/
+
+# macOS
+.DS_Store
+
+# Claude Code yerel durumu
+.claude/
+**/.claude/
