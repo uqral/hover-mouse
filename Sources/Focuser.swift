@@ -39,35 +39,82 @@ enum Focuser {
         }
     }
 
+    /// Her odaklama bir kuşak numarası alır. Doğrulama ve yedek adımlar gecikmeli çalıştığı için,
+    /// bu arada yeni bir odaklama başladıysa eskisinin yedekleri çalışmaz (odağı geri çalmasın).
+    /// Yalnız `queue` üzerinde okunur ve yazılır.
+    private static var generation = 0
+
     /// Pencereyi öne alır ve klavye odağını ona verir (tıklamanın etkisi, tıklama göndermeden).
     /// `queue` üzerinde çağrılır.
+    ///
+    /// Akış: seçilen yöntem → doğrulama (birkaç kez bakar; geç öne gelen uygulamayı başarısız saymaz)
+    /// → gerekirse yedekler:
+    ///   uygulama ✗           → [auto] SkyLight
+    ///   uygulama ✓ pencere ✗ → AXFocusedWindow ile tekrar → hâlâ ✗ ise [auto] pencereye özel SkyLight
     private static func focus(_ target: WindowInfo, method: FocusMethod) {
-        let start = CACurrentMediaTime()
+        generation += 1
+        let myGeneration = generation
+        let started = CACurrentMediaTime()
         let app = AXUIElementCreateApplication(target.pid)
         AXUIElementSetMessagingTimeout(app, 0.3)
         let match = axWindow(for: target, app: app)
 
         var steps = ["eşleşme=\(match?.how ?? "yok")"]
         switch method {
-        case .auto, .ax: steps += focusWithAX(app: app, window: match?.element)
+        case .auto, .ax: steps += focusWithAX(target, app: app, window: match?.element)
         case .skylight: steps += focusWithSkyLight(target, window: match?.element)
         }
-        let ms = Int((CACurrentMediaTime() - start) * 1000)
+        let ms = Int((CACurrentMediaTime() - started) * 1000)
         Log.info("ODAK → \(target) [\(method.rawValue)] \(steps.joined(separator: " ")) (\(ms) ms)")
 
-        verify(target) { appOK, windowOK in
-            if !appOK {
-                guard method == .auto else { return }
+        /// Yedek adım çalıştırılmadan önce: bu arada başka bir odaklama başladıysa ya da kullanıcı
+        /// tıkladıysa / tuşa bastıysa (⌘Tab dahil) dokunma.
+        func shouldContinue(_ label: String) -> Bool {
+            if generation != myGeneration {
+                Log.info("  \(label) atlandı: yeni bir odaklama başladı")
+                return false
+            }
+            if userActed(since: started) {
+                Log.info("  \(label) atlandı: kullanıcı bu arada tıkladı ya da tuşa bastı")
+                return false
+            }
+            return true
+        }
+
+        verify(target) { state in
+            if state.ok { return }
+            if !state.appOK {
+                guard method == .auto, shouldContinue("yedek SkyLight") else { return }
                 let fallback = focusWithSkyLight(target, window: match?.element)
                 Log.info("  yedek SkyLight: \(fallback.joined(separator: " "))")
                 verify(target, then: nil)
-            } else if !windowOK, let window = match?.element {
-                // Uygulama öne geldi ama başka penceresi odakta kaldı (Electron'da görülüyor):
-                // hedef pencereyi uygulamanın odaklı penceresi yapıp bir kez daha dene.
-                let retry = refocusWindow(app: app, window: window)
-                Log.info("  pencere tekrar: \(retry.joined(separator: " "))")
+                return
+            }
+            // Uygulama öne geldi ama başka penceresi odakta kaldı (Electron / VS Code'da görülüyor).
+            guard let window = match?.element else {
+                Log.info("  pencere tekrar yapılamadı: AX penceresi eşleşmedi")
+                return
+            }
+            guard shouldContinue("pencere tekrar") else { return }
+            let retry = refocusWindow(app: app, window: window)
+            Log.info("  pencere tekrar: \(retry.joined(separator: " "))")
+            verify(target) { again in
+                guard !again.ok, method == .auto, shouldContinue("yedek SkyLight (pencere)") else { return }
+                // SkyLight pencere kimliğiyle çalışır: uygulamanın kendi seçtiği pencereyi değil,
+                // tam olarak hedef pencereyi "key window" yapar (AltTab / yabai'deki yol).
+                let fallback = focusWithSkyLight(target, window: window)
+                Log.info("  yedek SkyLight (pencere): \(fallback.joined(separator: " "))")
                 verify(target, then: nil)
             }
+        }
+    }
+
+    /// `since` anından sonra kullanıcı tıkladı ya da bir tuşa bastı mı?
+    private static func userActed(since: CFTimeInterval) -> Bool {
+        let elapsed = CACurrentMediaTime() - since
+        let kinds: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
+        return kinds.contains {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) < elapsed
         }
     }
 
@@ -85,19 +132,44 @@ enum Focuser {
 
     // MARK: - Yöntemler
 
-    private static func focusWithAX(app: AXUIElement, window: AXUIElement?) -> [String] {
+    /// Uygulamanın gerçekten öne gelmesini en çok bu kadar bekleriz.
+    private static let activationWait: TimeInterval = 0.25
+
+    private static func focusWithAX(_ target: WindowInfo, app: AXUIElement, window: AXUIElement?) -> [String] {
         var steps: [String] = []
+        let wasFrontmost = frontmostPID() == target.pid
         if let window {
             // Önce ana pencere yap: uygulama öne geldiğinde bu pencere gelsin.
             steps.append("main=\(text(AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)))")
             steps.append("raise=\(text(AXUIElementPerformAction(window, kAXRaiseAction as CFString)))")
         }
         steps.append("frontmost=\(text(AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)))")
-        if let window {
-            // Uygulama öne gelirken başka penceresini öne almış olabilir; hedefi tekrar öne al.
-            _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        guard let window else { return steps }
+
+        // AXFrontmost hemen döner, uygulama ise kendi döngüsünde biraz sonra öne gelir. Electron
+        // (VS Code) öne gelirken en son "key" olan penceresini geri getirir; hemen ardından yapılan
+        // raise bu yüzden boşa gider. Önce uygulamanın gerçekten öne gelmesini bekle, sonra hedef
+        // pencereyi yeniden ana pencere yapıp öne al.
+        if !wasFrontmost {
+            let waited = waitUntilFrontmost(target.pid, timeout: activationWait)
+            steps.append(waited.map { "öne geldi=\($0) ms" } ?? "öne gelmedi(\(Int(activationWait * 1000)) ms)")
         }
+        let main = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        let raise = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        steps.append("tekrar main=\(text(main)) raise=\(text(raise))")
         return steps
+    }
+
+    /// Uygulama öne gelene kadar kısa aralıklarla bakar. Öne geldiyse geçen süre (ms), gelmediyse nil.
+    /// `queue` üzerinde çağrılır; bu kuyruk yalnız odaklama içindir, kısa beklemesi sorun değil.
+    private static func waitUntilFrontmost(_ pid: pid_t, timeout: TimeInterval) -> Int? {
+        let start = CACurrentMediaTime()
+        while true {
+            let elapsed = CACurrentMediaTime() - start
+            if frontmostPID() == pid { return Int(elapsed * 1000) }
+            if elapsed >= timeout { return nil }
+            Thread.sleep(forTimeInterval: 0.015)
+        }
     }
 
     private static func refocusWindow(app: AXUIElement, window: AXUIElement) -> [String] {
@@ -147,14 +219,62 @@ enum Focuser {
         return steps
     }
 
-    /// Kısa bir süre sonra gerçekten odak geçti mi diye bakar ve günlüğe yazar.
-    private static func verify(_ target: WindowInfo, then: ((_ appOK: Bool, _ windowOK: Bool) -> Void)?) {
-        queue.asyncAfter(deadline: .now() + 0.12) {
-            let appOK = frontmostPID() == target.pid
-            let windowOK = focusedWindowID(of: target.pid) == target.id
-            Log.info("  doğrulama: uygulama \(appOK ? "✓" : "✗")  pencere \(windowOK ? "✓" : "✗")")
-            then?(appOK, windowOK)
+    /// Odaklamadan sonra gözlenen durum.
+    private struct FocusState {
+        let appOK: Bool
+        /// Uygulamanın AX'e göre odaklı penceresi (okunamadıysa nil).
+        let focusedID: CGWindowID?
+        /// Uygulamanın ekranda en üstteki normal penceresi (CGWindowList sırasına göre).
+        let topID: CGWindowID?
+        let target: CGWindowID
+
+        /// AX odaklı pencereyi okuyamazsak (Electron bazen geç yanıt verir) üstteki pencereye bakarız.
+        var windowOK: Bool { (focusedID ?? topID) == target }
+        var ok: Bool { appOK && windowOK }
+
+        var summary: String {
+            func id(_ v: CGWindowID?) -> String { v.map { "#\($0)" } ?? "?" }
+            let window = windowOK ? "✓" : "✗"
+            let source = focusedID == nil ? " (AX okunamadı, üstteki pencereye göre)" : ""
+            return "uygulama \(appOK ? "✓" : "✗")  pencere \(window)\(source)"
+                + "  [odaklı=\(id(focusedID)) üstte=\(id(topID)) hedef=#\(target)]"
         }
+    }
+
+    /// Doğrulama anları (odaklamadan sonra, saniye). Hedefe ulaşılınca erken biter; ulaşılmazsa
+    /// son bakıştaki durum geçerlidir. Tek bir erken bakış, geç öne gelen Electron pencerelerini
+    /// yanlışlıkla başarısız sayıyordu.
+    private static let verifyDelays: [TimeInterval] = [0.08, 0.16, 0.26, 0.4]
+
+    /// Gerçekten odak geçti mi diye bakar, sonucu günlüğe yazar ve `then`'e verir.
+    private static func verify(_ target: WindowInfo, then: ((FocusState) -> Void)?) {
+        let start = CACurrentMediaTime()
+        func check(_ index: Int) {
+            let state = FocusState(appOK: frontmostPID() == target.pid,
+                                   focusedID: focusedWindowID(of: target.pid),
+                                   topID: topWindowID(of: target.pid),
+                                   target: target.id)
+            let isLast = index == verifyDelays.count - 1
+            if state.ok || isLast {
+                let ms = Int((CACurrentMediaTime() - start) * 1000)
+                Log.info("  doğrulama: \(state.summary) (\(ms) ms)")
+                then?(state)
+                return
+            }
+            queue.asyncAfter(deadline: .now() + (verifyDelays[index + 1] - verifyDelays[index])) {
+                check(index + 1)
+            }
+        }
+        queue.asyncAfter(deadline: .now() + verifyDelays[0]) { check(0) }
+    }
+
+    /// Uygulamanın ekranda en üstteki normal penceresi.
+    private static func topWindowID(of pid: pid_t) -> CGWindowID? {
+        WindowHitTester.onScreenWindows().first { w in
+            w.pid == pid && w.layer == 0 && w.alpha > 0.01
+                && w.bounds.width >= WindowHitTester.minWindowSize.width
+                && w.bounds.height >= WindowHitTester.minWindowSize.height
+        }?.id
     }
 
     // MARK: - Erişilebilirlik yardımcıları

@@ -83,14 +83,16 @@ The pieces below only make sense together:
   - **pass-through**: high-layer windows of background apps, negative layers, alpha 0.
 
   Pass-through exists because overlay apps (the user runs **DynamicLake Pro**, which covers the top of the screen) would otherwise block focusing near title bars.
-- **`Focuser`**: matches the CG window to its AX window, through private `_AXUIElementGetWindow` (looked up with `dlsym`) or by frame. It then sets `AXMain` → `AXRaise` → the app's `AXFrontmost` → `AXRaise` again, and verifies the result after 120 ms.
-  - The `auto` method falls back to SkyLight private APIs (`_SLPSSetFrontProcessWithOptions` and `SLPSPostEventRecordTo`, the yabai technique) when the app did not come to the front.
-  - On macOS 27.2 the plain AX path has always succeeded so far.
+- **`Focuser`**: matches the CG window to its AX window, through private `_AXUIElementGetWindow` (looked up with `dlsym`) or by frame. It then sets `AXMain` → `AXRaise` → the app's `AXFrontmost`, waits (up to 250 ms, logged `öne geldi=N ms`) until the app is really frontmost, then sets `AXMain` + `AXRaise` again (`tekrar main=… raise=…`). Electron re-raises its last key window when it activates, so a raise sent right after `AXFrontmost` was lost.
+  - Verification polls at 80/160/260/400 ms and stops early on success. The log line shows `[odaklı=#… üstte=#… hedef=#…]`: the AX focused window, the app's topmost layer-0 CG window and the target. If AX can't read the focused window, the topmost CG window decides.
+  - Fallbacks: app not frontmost → SkyLight (`auto` only). App frontmost but wrong window → `pencere tekrar` (sets `AXFocusedWindow`), and if still wrong → `yedek SkyLight (pencere)` (`auto` only), which targets the window id directly.
+  - Each focus has a generation number; a fallback is skipped if a newer focus started or the user clicked or pressed a key since (logged `… atlandı`).
+  - The `auto` method's SkyLight path uses `_SLPSSetFrontProcessWithOptions` and `SLPSPostEventRecordTo` (the yabai technique).
   - All private symbols are looked up at runtime and degrade to nil.
 
 ## Known issues / next steps
 
-- With VS Code (Electron) the verification sometimes showed `uygulama ✓ pencere ✗`. Since 0.3.0 such a case retries once by setting the app's `AXFocusedWindow` (logged as `pencere tekrar`); check the log to see whether that fixes it.
+- With VS Code (Electron) the verification sometimes showed `uygulama ✓ pencere ✗`. 0.3.0 added a `pencere tekrar` retry; the next version waits for activation before re-raising, polls the verification, and falls back to window-targeted SkyLight. Check the log to confirm which step fixes it.
 - The launcher-panel owner names (`Spotlight`, `Raycast`, `Alfred`, `LaunchBar`) are not yet confirmed with `probe` on macOS 27.
 - Optional ideas not built yet: a user-defined toggle shortcut, and an on-screen notice when the shortcut toggles.
 
