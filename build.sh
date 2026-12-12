@@ -5,6 +5,9 @@
 #   ./build.sh install    → derler, /Applications'a kurar, açık olanı kapatıp yeniden açar
 #   ./build.sh run        → install ile aynı
 #   ./build.sh probe      → derler, imlecin altındaki pencereyi yazdırır
+#   ./build.sh release    → derler, zip + SHA-256 özetini GitHub'da yeni sürüm olarak yayınlar
+#                           (önce Resources/Info.plist'teki sürümü artır; main dalında, temiz çalışma
+#                           ağacıyla çalıştır; kalıcı sertifika gerekir)
 #
 # İmza: "Hover Mouse Local Signing" sertifikası varsa onunla imzalar (izin derlemeler arasında korunur),
 # yoksa geçici (ad-hoc) imza kullanır. Sertifika için: ./scripts/create-signing-cert.sh
@@ -55,5 +58,29 @@ case "${1:-}" in
     ;;
   probe)
     "$BIN" --probe "${@:2}"
+    ;;
+  release)
+    VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist")
+    TAG="v$VERSION"
+    ZIP_NAME="Hover-Mouse-$VERSION.zip"
+    if [[ "$SIGN_ID" == "-" ]]; then
+      echo "Hata: sürüm geçici imzayla yayınlanamaz (güncellemeyi kuranların izni bozulur)." >&2; exit 1
+    fi
+    if [[ "$(git rev-parse --abbrev-ref HEAD)" != "main" ]]; then
+      echo "Hata: sürümler main dalından yayınlanır." >&2; exit 1
+    fi
+    if ! git diff --quiet || ! git diff --cached --quiet; then
+      echo "Hata: commit'lenmemiş değişiklik var." >&2; exit 1
+    fi
+    if gh release view "$TAG" >/dev/null 2>&1; then
+      echo "Hata: $TAG zaten yayınlanmış. Resources/Info.plist'te sürümü artır." >&2; exit 1
+    fi
+    rm -f "build/$ZIP_NAME" "build/$ZIP_NAME.sha256"
+    ditto -c -k --keepParent "$APP" "build/$ZIP_NAME"
+    (cd build && shasum -a 256 "$ZIP_NAME" > "$ZIP_NAME.sha256")
+    git push origin main
+    gh release create "$TAG" "build/$ZIP_NAME" "build/$ZIP_NAME.sha256" \
+      --target "$(git rev-parse HEAD)" --title "Hover Mouse $VERSION" --generate-notes
+    echo "Yayınlandı: $TAG"
     ;;
 esac

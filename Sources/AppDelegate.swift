@@ -7,7 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let settings = AppSettings()
     private lazy var controller = HoverController(settings: settings)
-    private lazy var settingsWindow = SettingsWindowController(settings: settings)
+    private let updater = Updater()
+    private lazy var settingsWindow = SettingsWindowController(settings: settings, updater: updater)
     private var hotKey: HotKey?
     private var trustTimer: Timer?
     private var started = false
@@ -131,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         menu.addItem(item("Ayarlar…", #selector(showSettings), key: ","))
+        menu.addItem(item("Güncellemeleri kontrol et…", #selector(checkForUpdates)))
         menu.addItem(item("Günlüğü göster", #selector(showLog)))
         menu.addItem(item("Çık", #selector(quit), key: "q"))
     }
@@ -147,6 +149,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func showSettings() {
         settingsWindow.show()
+    }
+
+    @objc private func checkForUpdates() {
+        settingsWindow.show()
+        updater.check()
     }
 
     @objc private func openAccessibilitySettings() {

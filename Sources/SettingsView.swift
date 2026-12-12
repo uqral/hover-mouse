@@ -6,15 +6,17 @@ import UniformTypeIdentifiers
 /// Ayarlar penceresini açar; pencere tek kez oluşturulur, sonra yeniden kullanılır.
 final class SettingsWindowController {
     private let settings: AppSettings
+    private let updater: Updater
     private var window: NSWindow?
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings, updater: Updater) {
         self.settings = settings
+        self.updater = updater
     }
 
     func show() {
         if window == nil {
-            let hosting = NSHostingController(rootView: SettingsView(settings: settings))
+            let hosting = NSHostingController(rootView: SettingsView(settings: settings, updater: updater))
             let w = NSWindow(contentViewController: hosting)
             w.title = "Hover Mouse Ayarları"
             w.styleMask = [.titled, .closable]
@@ -29,9 +31,14 @@ final class SettingsWindowController {
 
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
+    @ObservedObject var updater: Updater
 
     var body: some View {
         Form {
+            Section {
+                AboutRow(updater: updater)
+            }
+
             Section {
                 Toggle("Hover Mouse etkin", isOn: $settings.enabled)
                 Toggle("Aç/kapa kısayolu: ⌃⌥F", isOn: $settings.hotkeyEnabled)
@@ -86,7 +93,59 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 500, height: 720)
+        .frame(width: 500, height: 780)
+    }
+}
+
+/// Uygulama simgesi, sürüm ve güncelleme denetimi.
+private struct AboutRow: View {
+    @ObservedObject var updater: Updater
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 40, height: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Hover Mouse").font(.headline)
+                Text("Sürüm \(Updater.currentVersion) (\(Updater.buildNumber))")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Güncellemeleri kontrol et") { updater.check() }
+                .disabled(updater.isBusy)
+        }
+        if let status = statusText {
+            HStack(spacing: 8) {
+                if updater.isBusy {
+                    ProgressView().controlSize(.small)
+                }
+                Text(status)
+                    .foregroundStyle(isError ? .red : .secondary)
+                if case .downloading(_, let progress) = updater.state {
+                    ProgressView(value: progress).frame(width: 90)
+                }
+            }
+        }
+        Link("GitHub'da aç", destination: Updater.repoURL)
+    }
+
+    private var isError: Bool {
+        if case .failed = updater.state { return true }
+        return false
+    }
+
+    private var statusText: String? {
+        switch updater.state {
+        case .idle: return nil
+        case .checking: return "Denetleniyor…"
+        case .upToDate: return "Uygulama güncel."
+        case .noReleases: return "GitHub'da henüz yayınlanmış sürüm yok."
+        case .downloading(let version, let progress):
+            return "Yeni sürüm \(version) bulundu, indiriliyor… %\(Int(progress * 100))"
+        case .installing(let version): return "\(version) kuruluyor, Hover Mouse yeniden başlatılacak…"
+        case .failed(let message): return message
+        }
     }
 }
 

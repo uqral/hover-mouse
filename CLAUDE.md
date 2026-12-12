@@ -16,6 +16,7 @@ There is no Xcode, only the Command Line Tools. There is no SwiftPM package eith
 ./build.sh                      # compile + sign → build/Hover Mouse.app
 ./build.sh install              # (= run) also copies to /Applications/Hover Mouse.app, kills and relaunches it
 ./build.sh probe [--all]        # print what the hit-tester sees under the cursor (needs no permission)
+./build.sh release              # publish a GitHub release (zip + .sha256) of the version in Resources/Info.plist
 ./scripts/create-signing-cert.sh   # one-time: creates "Hover Mouse Local Signing" in the login keychain
 ./scripts/make-app-icon.sh [png]   # logo PNG → branding/app-icon-1024.png + Resources/AppIcon.icns
 ```
@@ -33,6 +34,14 @@ There is no Xcode, only the Command Line Tools. There is no SwiftPM package eith
   - WindowServer access: `probe` reports 0 windows.
   - `open`.
   - `sips` and `iconutil`, which need a temp dir under `/var/folders`.
+
+## Git, releases and updates
+
+- GitHub: `uqral/hover-mouse` (public). Commits use the repo-local GitHub noreply email; keep it that way.
+- Run `gh` and `git push` in the user's terminal: the Bash sandbox blocks `.git` writes and GitHub TLS.
+- Release flow: bump `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist`, commit on `main`, then `./build.sh release` in the user's terminal. It refuses ad-hoc signing, other branches, a dirty tree and an existing tag.
+- `Updater` (settings window → "Güncellemeleri kontrol et", or the menu item) reads `releases/latest`. If the version is newer, it downloads `Hover-Mouse-<v>.zip` and its `.sha256`, unzips with `ditto`, and checks the bundle id, the version and the designated requirement. Then it replaces `Bundle.main.bundleURL` and relaunches through a detached `sh` that waits for the old pid to exit.
+- With the self-signed certificate, `SecStaticCodeCheckValidity` always fails with `CSSMERR_TP_NOT_TRUSTED`, even for a tampered copy, and `kSecCodeInfoCertificates` stays empty. So the updater compares designated-requirement strings (which carry the leaf-cert hash) instead of doing full validation.
 
 ## Signing and the Accessibility permission
 
