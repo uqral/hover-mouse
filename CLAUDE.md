@@ -66,6 +66,7 @@ The pieces below only make sense together:
   - The menu is rebuilt on every open in `menuNeedsUpdate`.
   - Combine sinks connect settings to the controller and the icon.
   - `@Published` emits *before* the value is set. Sinks must use the emitted value, not re-read the property.
+  - Toggling with ⌃⌥F (not the menu) also shows `ToggleHUD`: a borderless, non-activating `NSPanel` at `.statusBar` level that ignores the mouse and fades out after ~1 s, at the bottom centre of the screen under the cursor. As a high-layer window of a background app it is pass-through for the hit-tester.
 - **`HoverController`**: the core timing logic.
   - Global `NSEvent` monitors listen for moves and drags. Every move restarts a `DispatchWorkItem` timer; moves under 3 px from the anchor are treated as trackpad jitter and ignored. So `settled()` runs only after the mouse has been still for the delay. No hit-testing happens while the mouse is moving.
   - `settledKey` holds the window ID where the mouse last settled. Focus changes only when the mouse settles in a *different* window. This is why a ⌘Tab switch survives nudging the mouse.
@@ -92,7 +93,7 @@ The pieces below only make sense together:
 
 - With VS Code (Electron) the verification sometimes showed `uygulama ✓ pencere ✗`. Since 0.3.0 such a case retries once by setting the app's `AXFocusedWindow` (logged as `pencere tekrar`); check the log to see whether that fixes it.
 - The launcher-panel owner names (`Spotlight`, `Raycast`, `Alfred`, `LaunchBar`) are not yet confirmed with `probe` on macOS 27.
-- Optional ideas not built yet: a user-defined toggle shortcut, and an on-screen notice when the shortcut toggles.
+- Optional idea not built yet: a user-defined toggle shortcut.
 
 ## Branding
 
