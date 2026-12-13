@@ -31,7 +31,7 @@ final class SettingsWindowController {
 
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
-    @ObservedObject var updater: Updater
+    let updater: Updater  // yalnız AboutRow gözlemler; indirme ilerlemesi tüm formu yeniden çizmesin
 
     var body: some View {
         Form {

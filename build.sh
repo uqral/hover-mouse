@@ -30,6 +30,24 @@ if [[ -z "${SIGN_ID:-}" ]]; then
   fi
 fi
 
+# Sürüm yayını: ucuz denetimler derlemeden önce.
+if [[ "${1:-}" == release ]]; then
+  VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Resources/Info.plist)
+  TAG="v$VERSION"
+  if [[ "$SIGN_ID" == "-" ]]; then
+    echo "Hata: sürüm geçici imzayla yayınlanamaz (güncellemeyi kuranların izni bozulur)." >&2; exit 1
+  fi
+  if [[ "$(git rev-parse --abbrev-ref HEAD)" != "main" ]]; then
+    echo "Hata: sürümler main dalından yayınlanır." >&2; exit 1
+  fi
+  if ! git diff --quiet || ! git diff --cached --quiet; then
+    echo "Hata: commit'lenmemiş değişiklik var." >&2; exit 1
+  fi
+  if gh release view "$TAG" >/dev/null 2>&1; then
+    echo "Hata: $TAG zaten yayınlanmış. Resources/Info.plist'te sürümü artır." >&2; exit 1
+  fi
+fi
+
 mkdir -p build/module-cache "$APP/Contents/MacOS" "$APP/Contents/Resources"
 "$SWIFTC" -O -swift-version 5 \
   -sdk "$SDKROOT" -target arm64-apple-macos14.0 \
@@ -60,21 +78,7 @@ case "${1:-}" in
     "$BIN" --probe "${@:2}"
     ;;
   release)
-    VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist")
-    TAG="v$VERSION"
     ZIP_NAME="Hover-Mouse-$VERSION.zip"
-    if [[ "$SIGN_ID" == "-" ]]; then
-      echo "Hata: sürüm geçici imzayla yayınlanamaz (güncellemeyi kuranların izni bozulur)." >&2; exit 1
-    fi
-    if [[ "$(git rev-parse --abbrev-ref HEAD)" != "main" ]]; then
-      echo "Hata: sürümler main dalından yayınlanır." >&2; exit 1
-    fi
-    if ! git diff --quiet || ! git diff --cached --quiet; then
-      echo "Hata: commit'lenmemiş değişiklik var." >&2; exit 1
-    fi
-    if gh release view "$TAG" >/dev/null 2>&1; then
-      echo "Hata: $TAG zaten yayınlanmış. Resources/Info.plist'te sürümü artır." >&2; exit 1
-    fi
     rm -f "build/$ZIP_NAME" "build/$ZIP_NAME.sha256"
     ditto -c -k --keepParent "$APP" "build/$ZIP_NAME"
     (cd build && shasum -a 256 "$ZIP_NAME" > "$ZIP_NAME.sha256")
