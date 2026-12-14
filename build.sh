@@ -1,7 +1,7 @@
 #!/bin/bash
 # Hover Mouse derleme betiği (Xcode gerekmez, Command Line Tools yeterli).
 #
-#   ./build.sh            → derler: build/Hover Mouse.app
+#   ./build.sh            → derler: ~/Library/Caches/HoverMouse/build/Hover Mouse.app
 #   ./build.sh install    → derler, /Applications'a kurar, açık olanı kapatıp yeniden açar
 #   ./build.sh run        → install ile aynı
 #   ./build.sh probe      → derler, imlecin altındaki pencereyi yazdırır
@@ -14,7 +14,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="build/Hover Mouse.app"
+# Derleme çıktısı iCloud Drive dışında tutulur: proje Belgeler'de (iCloud ile eşitleniyor) ve
+# iCloud paketlere sürekli Finder öznitelikleri ekliyor; codesign bunlarla imzalamıyor
+# ("resource fork, Finder information, or similar detritus not allowed").
+BUILD_DIR="${BUILD_DIR:-$HOME/Library/Caches/HoverMouse/build}"
+APP="$BUILD_DIR/Hover Mouse.app"
 BIN="$APP/Contents/MacOS/HoverMouse"
 INSTALLED="/Applications/Hover Mouse.app"
 CERT_NAME="Hover Mouse Local Signing"
@@ -48,16 +52,15 @@ if [[ "${1:-}" == release ]]; then
   fi
 fi
 
-mkdir -p build/module-cache "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$BUILD_DIR/module-cache" "$APP/Contents/MacOS" "$APP/Contents/Resources"
 "$SWIFTC" -O -swift-version 5 \
   -sdk "$SDKROOT" -target arm64-apple-macos14.0 \
-  -module-cache-path build/module-cache \
+  -module-cache-path "$BUILD_DIR/module-cache" \
   Sources/*.swift -o "$BIN"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 if [[ -f Resources/AppIcon.icns ]]; then
   cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 fi
-# Kopyalanan dosyalardaki Finder öznitelikleri imzalamayı bozar ("detritus not allowed").
 xattr -cr "$APP"
 codesign --force --sign "$SIGN_ID" "$APP"
 echo "Derlendi ve imzalandı ($SIGN_ID): $APP"
@@ -81,11 +84,11 @@ case "${1:-}" in
     ;;
   release)
     ZIP_NAME="Hover-Mouse-$VERSION.zip"
-    rm -f "build/$ZIP_NAME" "build/$ZIP_NAME.sha256"
-    ditto -c -k --keepParent "$APP" "build/$ZIP_NAME"
-    (cd build && shasum -a 256 "$ZIP_NAME" > "$ZIP_NAME.sha256")
+    rm -f "$BUILD_DIR/$ZIP_NAME" "$BUILD_DIR/$ZIP_NAME.sha256"
+    ditto -c -k --keepParent "$APP" "$BUILD_DIR/$ZIP_NAME"
+    (cd "$BUILD_DIR" && shasum -a 256 "$ZIP_NAME" > "$ZIP_NAME.sha256")
     git push origin main
-    gh release create "$TAG" "build/$ZIP_NAME" "build/$ZIP_NAME.sha256" \
+    gh release create "$TAG" "$BUILD_DIR/$ZIP_NAME" "$BUILD_DIR/$ZIP_NAME.sha256" \
       --target "$(git rev-parse HEAD)" --title "Hover Mouse $VERSION" --generate-notes
     echo "Yayınlandı: $TAG"
     ;;

@@ -13,7 +13,7 @@ The user works in Turkish. UI strings, log messages and code comments are Turkis
 There is no Xcode, only the Command Line Tools. There is no SwiftPM package either: `build.sh` calls `swiftc` directly on `Sources/*.swift` and assembles the `.app` bundle by hand. There are no tests and no linter.
 
 ```bash
-./build.sh                      # compile + sign → build/Hover Mouse.app
+./build.sh                      # compile + sign → ~/Library/Caches/HoverMouse/build/Hover Mouse.app
 ./build.sh install              # (= run) also copies to /Applications/Hover Mouse.app, kills and relaunches it
 ./build.sh probe [--all]        # print what the hit-tester sees under the cursor (needs no permission)
 ./build.sh release              # publish a GitHub release (zip + .sha256) of the version in Resources/Info.plist
@@ -23,12 +23,14 @@ There is no Xcode, only the Command Line Tools. There is no SwiftPM package eith
 
 - Runtime log: `~/Library/Logs/HoverMouse.log` (rotated to `HoverMouse.old.log` past 1 MB, also while running). Every focus attempt logs each AX step and a `doğrulama: uygulama ✓/✗ pencere ✓/✗` verification line. Read it to judge behavior.
 - Launch flag `--show-settings` opens the settings window at startup.
+- The project lives in `~/Documents`, which iCloud Drive syncs. iCloud keeps adding `com.apple.FinderInfo` to bundles there, and `codesign` then fails with "detritus not allowed" (a `.nosync` folder does not help). So `build.sh` builds into `BUILD_DIR`, by default `~/Library/Caches/HoverMouse/build`, outside iCloud.
 - Any file in `Sources/` is compiled into the app. Standalone tools go elsewhere, like `tools/make-icon.swift`.
 
 ### Working from Claude Code's Bash sandbox
 
 - The `swiftc`/`xcrun` shims fail in the sandbox. For compile checks, call the toolchain directly with ad-hoc signing:
-  `SWIFTC=/Library/Developer/CommandLineTools/usr/bin/swiftc SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX27.2.sdk SIGN_ID=- ./build.sh`
+  `BUILD_DIR="$TMPDIR/hm-build" SWIFTC=/Library/Developer/CommandLineTools/usr/bin/swiftc SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX27.2.sdk SIGN_ID=- ./build.sh`
+  (`BUILD_DIR` because the default build folder under `~/Library/Caches` is not writable from the sandbox).
 - Do not install an ad-hoc-signed build. Run `./build.sh install` in the user's terminal, outside the sandbox. There it signs with the keychain certificate and can write to `/Applications`.
 - The following do not work inside the sandbox:
   - WindowServer access: `probe` reports 0 windows.
