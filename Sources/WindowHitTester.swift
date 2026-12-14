@@ -115,6 +115,13 @@ enum WindowHitTester {
         CGEvent(source: nil)?.location
     }
 
+    /// Cocoa ekran koordinatını (sol alt orijin, `NSEvent.mouseLocation`) CGWindowList'in
+    /// sol üst orijinli global koordinatına çevirir. İki sistem de ana ekranı (menü çubuklu
+    /// ekran) temel alır; yalnız y ekseni ters.
+    static func cgPoint(fromCocoa p: NSPoint) -> CGPoint {
+        CGPoint(x: p.x, y: CGDisplayBounds(CGMainDisplayID()).height - p.y)
+    }
+
     /// Noktanın altındaki, kurallara göre ilk anlamlı pencere.
     static func hit(at point: CGPoint, in windows: [WindowInfo], frontmostPID: pid_t?) -> HitResult {
         for w in windows where w.bounds.contains(point) {
