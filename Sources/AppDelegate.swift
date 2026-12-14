@@ -14,10 +14,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var started = false
     private var cancellables = Set<AnyCancellable>()
 
-    private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-    }
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         Log.start()
 
@@ -28,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         let trusted = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
-        Log.info("──── Hover Mouse \(version) başladı ────")
+        Log.info("──── Hover Mouse \(Updater.currentVersion) başladı ────")
         Log.info("macOS \(ProcessInfo.processInfo.operatingSystemVersionString) | bekleme=\(settings.delayMs) ms "
             + "| yöntem=\(settings.method.rawValue) | hariç=\(settings.excludedApps.count) "
             + "| yazarken=\(settings.typingGuard ? "\(settings.typingGuardMs) ms" : "kapalı") "
@@ -111,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         let trusted = AXIsProcessTrusted()
 
-        let header = NSMenuItem(title: "Hover Mouse \(version)", action: nil, keyEquivalent: "")
+        let header = NSMenuItem(title: "Hover Mouse \(Updater.currentVersion)", action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
 

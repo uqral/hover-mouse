@@ -19,7 +19,7 @@ final class Updater: ObservableObject {
     static let repo = "uqral/hover-mouse"
     static let repoURL = URL(string: "https://github.com/\(repo)")!
 
-    enum State: Equatable {
+    enum State {
         case idle
         case checking
         case upToDate
@@ -31,13 +31,11 @@ final class Updater: ObservableObject {
 
     @Published private(set) var state: State = .idle
 
-    static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-    }
+    static let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
 
-    static var buildNumber: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-    }
+    /// Çalışan kopyanın sertifika gereksinimi; geçici imzalı geliştirme derlemesinde nil.
+    private static let ownRequirement = certificateRequirement(of: Bundle.main.bundleURL)
 
     var isBusy: Bool {
         switch state {
@@ -112,12 +110,17 @@ final class Updater: ObservableObject {
             fail("Sürüm dosyası beklenmeyen bir adreste; indirilmedi.")
             return
         }
+        guard Self.ownRequirement != nil else {
+            fail("Yeni sürüm \(latest) var, ama bu kopya geçici imzalı (geliştirme derlemesi); güncelleme kurulamaz. "
+                + "./build.sh install kullan.")
+            return
+        }
         Log.info("Yeni sürüm bulundu: \(latest), indiriliyor")
         download(version: latest, zipURL: zip.browser_download_url, checksumURL: checksum.browser_download_url)
     }
 
     /// "0.10.0" > "0.9.2" gibi, noktayla ayrılmış sayıları karşılaştırır.
-    static func isVersion(_ a: String, newerThan b: String) -> Bool {
+    private static func isVersion(_ a: String, newerThan b: String) -> Bool {
         let pa = a.split(separator: ".").map { Int($0) ?? 0 }
         let pb = b.split(separator: ".").map { Int($0) ?? 0 }
         for i in 0..<max(pa.count, pb.count) {
@@ -176,9 +179,11 @@ final class Updater: ObservableObject {
             }
             DispatchQueue.main.async {
                 self.progressObservation = task.progress.observe(\.fractionCompleted) { progress, _ in
+                    // Her parça için değil, yalnız gösterilen yüzde değişince yayınla (en çok ~100 kez).
+                    let fraction = progress.fractionCompleted
                     DispatchQueue.main.async {
-                        if case .downloading = self.state {
-                            self.state = .downloading(version: version, progress: progress.fractionCompleted)
+                        if case .downloading(_, let shown) = self.state, Int(fraction * 100) != Int(shown * 100) {
+                            self.state = .downloading(version: version, progress: fraction)
                         }
                     }
                 }
@@ -190,6 +195,7 @@ final class Updater: ObservableObject {
     // MARK: - Kurulum (workQueue üzerinde)
 
     private func install(version: String, zipFile: URL, workDir: URL, expectedSHA256: String) {
+        defer { try? FileManager.default.removeItem(at: workDir) }
         do {
             // 1. Özet
             let data = try Data(contentsOf: zipFile, options: .mappedIfSafe)
@@ -200,7 +206,7 @@ final class Updater: ObservableObject {
 
             // 2. Zip'i aç
             let extractDir = workDir.appendingPathComponent("extract", isDirectory: true)
-            try run("/usr/bin/ditto", ["-x", "-k", zipFile.path, extractDir.path])
+            try unzip(zipFile, to: extractDir)
             let newApp = extractDir.appendingPathComponent("Hover Mouse.app")
             guard let newBundle = Bundle(url: newApp) else {
                 throw UpdateError("Zip içinde Hover Mouse.app bulunamadı.")
@@ -214,22 +220,17 @@ final class Updater: ObservableObject {
             guard newVersion == version else {
                 throw UpdateError("İndirilen uygulamanın sürümü (\(newVersion ?? "?")) beklenen \(version) değil.")
             }
-            guard let ownRequirement = Self.certificateRequirement(of: Bundle.main.bundleURL) else {
-                throw UpdateError("Bu kopya geçici imzalı (geliştirme derlemesi); güncelleme kurulamaz. "
-                    + "./build.sh install kullan.")
-            }
-            guard Self.certificateRequirement(of: newApp) == ownRequirement else {
+            // ownRequirement nil değil: handleRelease indirmeden önce denetledi.
+            guard Self.certificateRequirement(of: newApp) == Self.ownRequirement else {
                 throw UpdateError("İndirilen uygulama aynı sertifikayla imzalanmamış; kurulmadı.")
             }
 
             // 4. Eskisinin yerine koy ve yeniden başlat
             let installed = Bundle.main.bundleURL
             _ = try FileManager.default.replaceItemAt(installed, withItemAt: newApp)
-            try? FileManager.default.removeItem(at: workDir)
             Log.info("Güncelleme kuruldu: \(Self.currentVersion) → \(version), yeniden başlatılıyor")
             relaunch(at: installed)
         } catch {
-            try? FileManager.default.removeItem(at: workDir)
             let message = (error as? UpdateError)?.message ?? "Kurulum başarısız: \(error.localizedDescription)"
             DispatchQueue.main.async { self.fail(message) }
         }
@@ -252,21 +253,21 @@ final class Updater: ObservableObject {
         DispatchQueue.main.async { NSApp.terminate(nil) }
     }
 
-    private func run(_ tool: String, _ arguments: [String]) throws {
+    private func unzip(_ zip: URL, to dir: URL) throws {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: tool)
-        process.arguments = arguments
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-x", "-k", zip.path, dir.path]
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
-            throw UpdateError("Zip açılamadı (\(tool) çıkış kodu \(process.terminationStatus)).")
+            throw UpdateError("Zip açılamadı (ditto çıkış kodu \(process.terminationStatus)).")
         }
     }
 
     /// İmzadan türetilen "designated requirement" metni, ör.
     /// `identifier "com.hovermouse.HoverMouse" and certificate leaf = H"…"`.
     /// Sertifikayla imzalanmamışsa (geçici imza: `cdhash H"…"`) nil.
-    static func certificateRequirement(of url: URL) -> String? {
+    private static func certificateRequirement(of url: URL) -> String? {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { return nil }
         var requirement: SecRequirement?
