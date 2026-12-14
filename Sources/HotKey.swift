@@ -35,8 +35,7 @@ final class HotKey {
         if let handlerRef { RemoveEventHandler(handlerRef) }
     }
 
-    /// ⌃⌥F
-    static func toggleShortcut(action: @escaping () -> Void) -> HotKey? {
-        HotKey(keyCode: kVK_ANSI_F, modifiers: controlKey | optionKey, action: action)
+    static func register(_ shortcut: KeyShortcut, action: @escaping () -> Void) -> HotKey? {
+        HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, action: action)
     }
 }

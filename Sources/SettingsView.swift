@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
@@ -41,7 +42,10 @@ struct SettingsView: View {
 
             Section {
                 Toggle("Hover Mouse etkin", isOn: $settings.enabled)
-                Toggle("Aç/kapa kısayolu: ⌃⌥F", isOn: $settings.hotkeyEnabled)
+                Toggle("Aç/kapa kısayolu", isOn: $settings.hotkeyEnabled)
+                if settings.hotkeyEnabled {
+                    ShortcutRecorder(settings: settings)
+                }
             }
 
             Section {
@@ -146,6 +150,133 @@ private struct AboutRow: View {
         case .installing(let version): return "\(version) kuruluyor, Hover Mouse yeniden başlatılacak…"
         case .failed(let message): return message
         }
+    }
+}
+
+/// Aç/kapa kısayolunu değiştirmek için kaydedici: düğmeye tıklanır, yeni kısayola basılır.
+private struct ShortcutRecorder: View {
+    @ObservedObject var settings: AppSettings
+    @StateObject private var model: ShortcutRecorderModel
+
+    init(settings: AppSettings) {
+        self.settings = settings
+        _model = StateObject(wrappedValue: ShortcutRecorderModel(settings: settings))
+    }
+
+    var body: some View {
+        LabeledContent("Kısayol") {
+            HStack(spacing: 8) {
+                if !model.isRecording && settings.toggleShortcut != .defaultToggle {
+                    Button {
+                        settings.toggleShortcut = .defaultToggle
+                        Log.info("Aç/kapa kısayolu varsayılana döndü")
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Varsayılana döndür (\(KeyShortcut.defaultToggle.displayString))")
+                }
+                Button {
+                    model.isRecording ? model.stop() : model.start()
+                } label: {
+                    Text(buttonTitle)
+                        .frame(minWidth: 110)
+                }
+                .help(model.isRecording ? "Vazgeçmek için Esc" : "Değiştirmek için tıkla, sonra yeni kısayola bas")
+            }
+        }
+        .onDisappear { model.stop() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            model.stop()
+        }
+        if let text = hintText {
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(isErrorHint ? .red : .secondary)
+        }
+    }
+
+    private var buttonTitle: String {
+        guard model.isRecording else { return settings.toggleShortcut.displayString }
+        let mods = KeyShortcut.modifierSymbols(model.liveModifiers)
+        return mods.isEmpty ? "Kısayola bas…" : mods + "…"
+    }
+
+    private var hintText: String? {
+        if let message = model.message { return message }
+        if model.isRecording { return "Yeni kısayola bas. Vazgeçmek için Esc." }
+        return settings.hotkeyError
+    }
+
+    private var isErrorHint: Bool {
+        model.message != nil || (!model.isRecording && settings.hotkeyError != nil)
+    }
+}
+
+/// Kaydedicinin durumu. Kayıt sırasında uygulama içi klavye olaylarını yakalar ve yutar.
+private final class ShortcutRecorderModel: ObservableObject {
+    @Published private(set) var isRecording = false
+    @Published private(set) var liveModifiers = 0
+    @Published private(set) var message: String?
+
+    private let settings: AppSettings
+    private var monitor: Any?
+
+    init(settings: AppSettings) {
+        self.settings = settings
+    }
+
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+    }
+
+    func start() {
+        guard !isRecording else { return }
+        message = nil
+        liveModifiers = 0
+        isRecording = true
+        settings.isRecordingShortcut = true  // eski kısayol kayıt bitene kadar kaldırılır
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            guard let self else { return event }
+            return self.handle(event)
+        }
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        guard isRecording else { return }
+        isRecording = false
+        liveModifiers = 0
+        settings.isRecordingShortcut = false
+    }
+
+    private func handle(_ event: NSEvent) -> NSEvent? {
+        let mods = KeyShortcut.carbonModifiers(from: event.modifierFlags)
+        if event.type == .flagsChanged {
+            liveModifiers = mods
+            return nil
+        }
+        let keyCode = Int(event.keyCode)
+        if keyCode == kVK_Escape && mods == 0 {
+            message = nil
+            stop()
+            return nil
+        }
+        let candidate = KeyShortcut(keyCode: keyCode, modifiers: mods)
+        guard candidate.isValid else {
+            message = "\(candidate.displayString) olmaz: ⌘, ⌃ veya ⌥ tuşlarından en az biri gerekli (F tuşları hariç)."
+            return nil
+        }
+        message = nil
+        // Önce yeni kısayol atanır, sonra kayıt biter: böylece HotKey yalnızca bir kez, yeni tuşlarla kaydedilir.
+        if candidate != settings.toggleShortcut {
+            settings.toggleShortcut = candidate
+            Log.info("Aç/kapa kısayolu değişti: \(candidate.displayString)")
+        }
+        stop()
+        return nil
     }
 }
 

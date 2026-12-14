@@ -41,9 +41,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if self.started { self.controller.enabled = on }
             self.updateStatusIcon(enabled: on)
         }.store(in: &cancellables)
-        settings.$hotkeyEnabled.sink { [weak self] on in
-            self?.configureHotKey(on)
-        }.store(in: &cancellables)
+        Publishers.CombineLatest3(settings.$hotkeyEnabled, settings.$toggleShortcut, settings.$isRecordingShortcut)
+            .removeDuplicates { $0 == $1 }
+            .sink { [weak self] on, shortcut, recording in
+                self?.configureHotKey(on: on, shortcut: shortcut, recording: recording)
+            }.store(in: &cancellables)
 
         if trusted {
             startController()
@@ -72,16 +74,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.enabled = settings.enabled
     }
 
-    private func configureHotKey(_ on: Bool) {
+    private func configureHotKey(on: Bool, shortcut: KeyShortcut, recording: Bool) {
         hotKey = nil
-        guard on else { return }
-        hotKey = HotKey.toggleShortcut { [weak self] in
+        guard on, !recording else {
+            settings.hotkeyError = nil
+            return
+        }
+        let name = shortcut.displayString
+        hotKey = HotKey.register(shortcut) { [weak self] in
             guard let self else { return }
             self.settings.enabled.toggle()
-            Log.info("Kısayol ⌃⌥F → \(self.settings.enabled ? "açık" : "kapalı")")
+            Log.info("Kısayol \(name) → \(self.settings.enabled ? "açık" : "kapalı")")
         }
         if hotKey == nil {
-            Log.info("⌃⌥F kısayolu kaydedilemedi (başka bir uygulama kullanıyor olabilir)")
+            settings.hotkeyError = "\(name) kaydedilemedi; başka bir uygulama kullanıyor olabilir."
+            Log.info("\(name) kısayolu kaydedilemedi (başka bir uygulama kullanıyor olabilir)")
+        } else {
+            settings.hotkeyError = nil
+            Log.info("Aç/kapa kısayolu: \(name)")
         }
     }
 
@@ -114,9 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let toggle = item("Etkin", #selector(toggleEnabled))
         toggle.state = settings.enabled ? .on : .off
         toggle.isEnabled = trusted
-        if settings.hotkeyEnabled && hotKey != nil {
-            toggle.keyEquivalent = "f"
-            toggle.keyEquivalentModifierMask = [.control, .option]
+        if settings.hotkeyEnabled && hotKey != nil, let key = settings.toggleShortcut.menuKeyEquivalent {
+            toggle.keyEquivalent = key
+            toggle.keyEquivalentModifierMask = settings.toggleShortcut.modifierFlags
         }
         menu.addItem(toggle)
         menu.addItem(.separator())
