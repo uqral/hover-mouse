@@ -57,6 +57,8 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 if [[ -f Resources/AppIcon.icns ]]; then
   cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 fi
+# Kopyalanan dosyalardaki Finder öznitelikleri imzalamayı bozar ("detritus not allowed").
+xattr -cr "$APP"
 codesign --force --sign "$SIGN_ID" "$APP"
 echo "Derlendi ve imzalandı ($SIGN_ID): $APP"
 
