@@ -45,7 +45,17 @@ final class HoverController {
     }()
     /// Sayacın başladığı nokta. Bundan küçük oynamalar (touchpad titremesi) hareket sayılmaz.
     private var anchor: CGPoint?
-    private let jitterTolerance: CGFloat = 3
+    private let jitterTolerance: CGFloat = 4
+    /// `anchor`'ın konduğu an.
+    private var anchorTime: CFTimeInterval = 0
+    /// Trackpad'de parmak dururken ya da kalkarken imleç birkaç piksel yavaşça kayar. Eskiden
+    /// her kayma sayacı baştan başlatıyor, odak geç geliyordu. Titreme sınırını bundan yavaş
+    /// (piksel/sn) geçen hareket "sürünme" sayılır: sayacı uzatmaz, yalnız başlangıç noktasını taşır.
+    private let creepSpeed: Double = 60
+    /// Bu bekleyişte sürünme sayılan son hareketin anı ve sayacın son gerçekten uzatıldığı an
+    /// (günlükte ne kadar erken odaklandığımızı göstermek için).
+    private var lastCreep: CFTimeInterval = 0
+    private var lastExtend: CFTimeInterval = 0
     /// Son fare konumu.
     private var lastPoint: CGPoint?
     /// Bu hareket başlamadan önce farenin durduğu yer.
@@ -103,10 +113,25 @@ final class HoverController {
             restPoint = lastPoint ?? point
         }
         lastPoint = point
-        if deadline != nil, let anchor, hypot(point.x - anchor.x, point.y - anchor.y) < jitterTolerance {
-            return  // titreme: sayaç devam etsin
+        if deadline != nil, let anchor {
+            let distance = Double(hypot(point.x - anchor.x, point.y - anchor.y))
+            if distance < Double(jitterTolerance) {
+                return  // titreme: sayaç devam etsin
+            }
+            if distance < Double(jitterTolerance) * 3,
+               distance / max(now - anchorTime, 0.001) < creepSpeed {
+                // sürünme: sayaç devam etsin, kayma birikip sonradan sayacı sıfırlamasın
+                self.anchor = point
+                anchorTime = now
+                lastCreep = now
+                return
+            }
+        } else {
+            lastCreep = 0
         }
         anchor = point
+        anchorTime = now
+        lastExtend = now
         deadline = now + delay
         if !timerArmed { arm(after: delay) }
     }
@@ -164,6 +189,12 @@ final class HoverController {
         let sinceKey = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
         let sinceMovementStart = CACurrentMediaTime() - movementStart
         return sinceKey < sinceMovementStart + Double(settings.typingGuardMs) / 1000
+    }
+
+    /// Sürünme yüzünden sayaç uzatılmadıysa, eski kurala göre odağın ne kadar geç geleceği.
+    private func creepNote() -> String {
+        guard lastCreep > lastExtend else { return "" }
+        return ", sürünme yok sayıldı: \(Int((lastCreep - lastExtend) * 1000)) ms erken"
     }
 
     // MARK: - Fare durdu
@@ -236,6 +267,6 @@ final class HoverController {
             return
         }
         Focuser.focusIfNeeded(target, method: settings.method,
-                              note: "Durdu: \(target.owner) #\(target.id) (\(settings.delayMs) ms hareketsiz)")
+                              note: "Durdu: \(target.owner) #\(target.id) (\(settings.delayMs) ms hareketsiz\(creepNote()))")
     }
 }
