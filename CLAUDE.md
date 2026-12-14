@@ -67,6 +67,7 @@ The pieces below only make sense together:
   - The menu is rebuilt on every open in `menuNeedsUpdate`.
   - Combine sinks connect settings to the controller and the icon.
   - `@Published` emits *before* the value is set. Sinks must use the emitted value, not re-read the property.
+  - Toggling with the shortcut (not the menu) also shows `ToggleHUD`: a borderless, non-activating `NSPanel` at `.statusBar` level that ignores the mouse and fades out after ~1 s, at the bottom centre of the screen under the cursor. As a high-layer window of a background app it is pass-through for the hit-tester.
 - **`HoverController`**: the core timing logic.
   - Global `NSEvent` monitors listen for moves and drags. They are installed only while enabled; when disabled the app gets no mouse events at all.
   - Every move pushes `deadline` forward; moves under 3 px from the anchor are treated as trackpad jitter and ignored. One reused `DispatchSourceTimer` fires at the old deadline and re-arms itself for the remainder, so the hot path allocates nothing (no per-event `DispatchWorkItem`/`asyncAfter`, no `event.cgEvent` copy). So `settled()` runs only after the mouse has been still for the delay. No hit-testing happens while the mouse is moving.
@@ -96,7 +97,6 @@ The pieces below only make sense together:
 
 - With VS Code (Electron) the verification sometimes showed `uygulama ✓ pencere ✗`. 0.3.0 added a `pencere tekrar` retry; the next version waits for activation before re-raising, polls the verification, and falls back to window-targeted SkyLight. Check the log to confirm which step fixes it.
 - The launcher-panel owner names (`Spotlight`, `Raycast`, `Alfred`, `LaunchBar`) are not yet confirmed with `probe` on macOS 27.
-- Optional idea not built yet: an on-screen notice when the shortcut toggles.
 
 ## Branding
 

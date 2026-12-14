@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let updater = Updater()
     private lazy var settingsWindow = SettingsWindowController(settings: settings, updater: updater)
     private var hotKey: HotKey?
+    private let hud = ToggleHUD()
     private var trustTimer: Timer?
     private var started = false
     private var cancellables = Set<AnyCancellable>()
@@ -80,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotKey = HotKey.register(shortcut) { [weak self] in
             guard let self else { return }
             self.settings.enabled.toggle()
+            self.hud.show(enabled: self.settings.enabled)
             Log.info("Kısayol \(name) → \(self.settings.enabled ? "açık" : "kapalı")")
         }
         if hotKey == nil {
