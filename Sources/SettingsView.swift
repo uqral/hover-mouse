@@ -5,7 +5,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Ayarlar penceresini açar; pencere tek kez oluşturulur, sonra yeniden kullanılır.
-final class SettingsWindowController {
+///
+/// Uygulama normalde yalnız menü çubuğundadır (`.accessory`): ⌘Tab'de ve Dock'ta görünmez.
+/// Ayarlar penceresi açıkken `.regular` olur, böylece ⌘Tab ile pencereye dönülebilir;
+/// pencere kapanınca yeniden `.accessory` olur.
+final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let settings: AppSettings
     private let updater: Updater
     private var window: NSWindow?
@@ -22,11 +26,47 @@ final class SettingsWindowController {
             w.title = "Hover Mouse Ayarları"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
+            w.delegate = self
             w.center()
             window = w
         }
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+            if NSApp.mainMenu == nil { NSApp.mainMenu = Self.makeMainMenu() }
+        }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    /// `.regular` iken menü çubuğunda görünen en küçük menü: ⌘W ile kapat, ⌘Q ile çık,
+    /// metin alanlarında kopyala/yapıştır.
+    private static func makeMainMenu() -> NSMenu {
+        let main = NSMenu()
+
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Hover Mouse'u gizle", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hover Mouse'tan çık", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        main.addItem(withTitle: "Hover Mouse", action: nil, keyEquivalent: "").submenu = appMenu
+
+        let editMenu = NSMenu(title: "Düzen")
+        editMenu.addItem(withTitle: "Kes", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Kopyala", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Yapıştır", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Tümünü seç", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        main.addItem(withTitle: "Düzen", action: nil, keyEquivalent: "").submenu = editMenu
+
+        let windowMenu = NSMenu(title: "Pencere")
+        windowMenu.addItem(withTitle: "Kapat", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: "Küçült", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        main.addItem(withTitle: "Pencere", action: nil, keyEquivalent: "").submenu = windowMenu
+        NSApp.windowsMenu = windowMenu
+
+        return main
     }
 }
 
