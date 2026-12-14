@@ -53,7 +53,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         updateStatusIcon(enabled: settings.enabled)
 
-        if CommandLine.arguments.contains("--show-settings") { showSettings() }
+        // Elle açılınca (Finder, Spotlight, Launchpad) ayarları göster: menü çubuğu uygulaması olduğu
+        // için başka türlü açıldığı anlaşılmıyor. Girişte otomatik başlayınca gösterme.
+        if CommandLine.arguments.contains("--show-settings") || !launchedAsLoginItem() {
+            showSettings()
+        }
+    }
+
+    /// macOS, giriş öğesi olarak başlattığı uygulamanın açılış olayına bu işareti koyar.
+    private func launchedAsLoginItem() -> Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == kAEOpenApplication else { return false }
+        let launchedAsLoginItem = event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue
+            == keyAELaunchedAsLogInItem
+        Log.info(launchedAsLoginItem ? "Girişte otomatik başlatıldı" : "Elle açıldı")
+        return launchedAsLoginItem
+    }
+
+    /// Uygulama zaten çalışırken yeniden açılırsa (Finder'da çift tıklama, Spotlight) ayarları öne getir.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return false
     }
 
     @objc private func checkTrust() {
