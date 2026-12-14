@@ -59,6 +59,16 @@ enum Focuser {
         AXUIElementSetMessagingTimeout(app, 0.3)
         let match = axWindow(for: target, app: app)
 
+        // Ekrandaki pencere uygulamanın AX pencereleri arasında yoksa (Dia, Camo Studio'nun özel
+        // pencereleri; yanıt vermeyen uygulama) AX yolu yalnız uygulamayı öne getirir ve uygulama
+        // kendi seçtiği başka bir pencereyi odaklar. Yanlış pencereye geçmektense odağı değiştirme.
+        // SkyLight pencere kimliğiyle çalıştığı için o yöntemde eşleşme gerekmez.
+        if match == nil && method != .skylight {
+            let ms = Int((CACurrentMediaTime() - started) * 1000)
+            Log.info("ODAK → \(target) [\(method.rawValue)] atlandı: AX penceresi eşleşmedi, odak değiştirilmedi (\(ms) ms)")
+            return
+        }
+
         var steps = ["eşleşme=\(match?.how ?? "yok")"]
         switch method {
         case .auto, .ax: steps += focusWithAX(target, app: app, window: match?.element)
