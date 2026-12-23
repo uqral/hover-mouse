@@ -71,7 +71,7 @@ The pieces below only make sense together:
   - `@Published` emits *before* the value is set. Sinks must use the emitted value, not re-read the property.
   - Toggling with the shortcut (not the menu) also shows `ToggleHUD`: a borderless, non-activating `NSPanel` at `.statusBar` level that ignores the mouse and fades out after ~1 s, at the bottom centre of the screen under the cursor. As a high-layer window of a background app it is pass-through for the hit-tester.
 - **`HoverController`**: the core timing logic.
-  - Global `NSEvent` monitors listen for moves and drags. They are installed only while enabled; when disabled the app gets no mouse events at all.
+  - Global `NSEvent` monitors listen for moves and drags. Local monitors do the same for our own events, because global ones miss them while the settings window is active (it sets `acceptsMouseMovedEvents`). They are installed only while enabled; when disabled the app gets no mouse events at all.
   - Every move pushes `deadline` forward; moves under 3 px from the anchor are treated as trackpad jitter and ignored. One reused `DispatchSourceTimer` fires at the old deadline and re-arms itself for the remainder, so the hot path allocates nothing (no per-event `DispatchWorkItem`/`asyncAfter`, no `event.cgEvent` copy). So `settled()` runs only after the mouse has been still for the delay. No hit-testing happens while the mouse is moving.
   - `settledKey` holds the window ID where the mouse last settled. Focus changes only when the mouse settles in a *different* window. This is why a ⌘Tab switch survives nudging the mouse.
   - `rebaseIfChanged`: when the mouse starts moving, its rest point is stored. At the next settle (not at movement start, when a transient overlay such as Shottr's full-screen selection layer may still be up), the window now under that rest point is compared with `settledKey`. If it differs, something changed without the mouse moving (Shottr's capture window, a closed window, ⌘Tab, a Space switch), so that window becomes the new `settledKey` and a nudge won't steal focus.
@@ -80,7 +80,7 @@ The pieces below only make sense together:
     - mouse button held → record the settle spot, don't focus;
     - ⌥ held → skip *without* recording (kept in `skippedKey`, which `rebaseIfChanged` leaves alone), so a nudge after ⌥ is released still focuses;
     - menu open, a Spotlight/Raycast/Alfred panel on screen, or a key pressed within `typingGuardMs` before the movement started → skip and record;
-    - then skip own windows and an excluded frontmost or target app.
+    - then skip an excluded frontmost or target app. The settings window (our only layer-0 window) is focused through `Focuser.focusOwnWindow`: `NSApp.activate` + `makeKeyAndOrderFront` on the main thread, then SkyLight if macOS refused the activation. No AX on our own process.
   - The hit-test runs on the main thread. All AX work (the already-focused check, focusing, verification) runs on `Focuser.queue`.
 - **`WindowHitTester`**: walks `CGWindowListCopyWindowInfo` from front to back, using top-left global coordinates from `CGEvent.location`. `role(of:)` sorts windows into three groups:
   - **candidate**: layer 0, at least 100×50 (smaller layer-0 helper windows pass through).

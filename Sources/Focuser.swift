@@ -119,6 +119,39 @@ enum Focuser {
         }
     }
 
+    /// Kendi penceremizi (ayarlar) öne alır. Erişilebilirlik kendi uygulamamızda kullanılmaz:
+    /// AppKit'e ana iş parçacığı dışından dokunmuş olurduk. Ana iş parçacığında çağrılır.
+    static func focusOwnWindow(_ target: WindowInfo, method: FocusMethod, note: String) {
+        guard let window = NSApp.window(withWindowNumber: Int(target.id)), window.canBecomeKey else { return }
+        func isFocused() -> Bool { NSApp.isActive && (window.isKeyWindow || NSApp.modalWindow != nil) }
+        if isFocused() {
+            Log.info("\(note) → zaten odakta")
+            return
+        }
+        Log.info(note)
+        queue.async { generation += 1 }  // süren bir odaklamanın yedekleri odağı geri almasın
+        let started = CACurrentMediaTime()
+        func bringForward() {
+            NSApp.activate()
+            if NSApp.modalWindow == nil { window.makeKeyAndOrderFront(nil) }
+        }
+        bringForward()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            // macOS, arka plandaki uygulamanın kendini öne almasını reddedebilir.
+            if isFocused() || method == .ax || userActed(since: started) {
+                Log.info("ODAK → ayarlar penceresi: \(isFocused() ? "✓" : "✗")")
+                return
+            }
+            queue.async {
+                let steps = focusWithSkyLight(target, window: nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    if NSApp.isActive && !isFocused() { bringForward() }
+                    Log.info("ODAK → ayarlar penceresi, yedek SkyLight: \(steps.joined(separator: " ")) \(isFocused() ? "✓" : "✗")")
+                }
+            }
+        }
+    }
+
     /// `since` anından sonra kullanıcı tıkladı ya da bir tuşa bastı mı?
     private static func userActed(since: CFTimeInterval) -> Bool {
         let elapsed = CACurrentMediaTime() - since

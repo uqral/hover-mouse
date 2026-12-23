@@ -27,6 +27,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
             w.delegate = self
+            w.acceptsMouseMovedEvents = true  // pencere öndeyken de fareyi izleyebilelim
             w.center()
             window = w
         }

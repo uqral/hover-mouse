@@ -96,6 +96,16 @@ final class HoverController {
         if let m = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
             self?.cancelPending()
         }) { monitors.append(m) }
+        // Genel dinleyiciler yalnız başka uygulamalara giden olayları görür. Ayarlar penceresi
+        // öndeyken fare olayları bize gelir; onları da yerel dinleyicilerle izliyoruz.
+        if let m = NSEvent.addLocalMonitorForEvents(matching: moves, handler: { [weak self] event in
+            self?.mouseMoved(to: WindowHitTester.cgPoint(fromCocoa: NSEvent.mouseLocation))
+            return event
+        }) { monitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] event in
+            self?.cancelPending()
+            return event
+        }) { monitors.append(m) }
         Log.info("Fare izleme başladı (\(monitors.count) dinleyici)")
     }
 
@@ -263,8 +273,6 @@ final class HoverController {
         }
 
         record(target.id)
-        if target.pid == ProcessInfo.processInfo.processIdentifier { return }  // kendi pencerelerimiz
-
         if settings.isExcluded(frontApp?.bundleIdentifier) {
             Log.info("Durdu: \(target.owner) → atlandı: öndeki uygulama (\(frontApp?.localizedName ?? "?")) hariç tutuluyor")
             return
@@ -274,11 +282,16 @@ final class HoverController {
             return
         }
 
+        let note = "Durdu: \(target.owner) #\(target.id) (\(settings.delayMs) ms hareketsiz\(creepNote())\(notificationNote(windows)))"
+        if target.pid == ProcessInfo.processInfo.processIdentifier {  // ayarlar penceremiz
+            Focuser.focusOwnWindow(target, method: settings.method, note: note)
+            return
+        }
+
         guard AXIsProcessTrusted() else {
             Log.info("Durdu: \(target.owner) → atlandı: Erişilebilirlik izni yok")
             return
         }
-        Focuser.focusIfNeeded(target, method: settings.method,
-                              note: "Durdu: \(target.owner) #\(target.id) (\(settings.delayMs) ms hareketsiz\(creepNote())\(notificationNote(windows)))")
+        Focuser.focusIfNeeded(target, method: settings.method, note: note)
     }
 }
