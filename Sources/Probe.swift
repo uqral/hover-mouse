@@ -23,6 +23,10 @@ enum Probe {
             let role = WindowHitTester.role(of: w, frontmostPID: front)
             print("  \(w) alpha=\(String(format: "%.2f", w.alpha))  → \(role)")
         }
+        for w in windows where NotificationCenterPanel.owns(w) {
+            print("")
+            print("Bildirim Merkezi alanı: \(NotificationCenterPanel.region(of: w).map { "\($0)" } ?? "yok")")
+        }
         print("")
         print("Sonuç → \(WindowHitTester.hit(at: point, in: windows, frontmostPID: front))")
     }

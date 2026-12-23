@@ -84,7 +84,7 @@ enum WindowHitTester {
         if w.owner == "Dock" { return .blocker("Dock / Mission Control") }
         if let frontmostPID, w.pid == frontmostPID { return .blocker("aktif uygulamanın paneli") }
         // Arka plandaki uygulamaların üst katman pencereleri çoğunlukla tıklamayı geçiren
-        // kaplamalardır (çentik uygulamaları, bildirim balonları, ekran araçları).
+        // kaplamalardır (çentik uygulamaları, ekran araçları).
         return .passThrough("arka plan kaplaması")
     }
 
@@ -125,6 +125,12 @@ enum WindowHitTester {
     /// Noktanın altındaki, kurallara göre ilk anlamlı pencere.
     static func hit(at point: CGPoint, in windows: [WindowInfo], frontmostPID: pid_t?) -> HitResult {
         for w in windows where w.bounds.contains(point) {
+            // Bildirim Merkezi'nin penceresi tüm ekranı kaplar: yalnız balonların ya da
+            // açık panelin üstünde engel sayılır, saydam kısmında altına bakılır.
+            if w.alpha > 0.01, NotificationCenterPanel.owns(w) {
+                if let region = NotificationCenterPanel.region(of: w), region.contains(point) { return .blocked(w) }
+                continue
+            }
             switch role(of: w, frontmostPID: frontmostPID) {
             case .candidate: return .window(w)
             case .blocker: return .blocked(w)

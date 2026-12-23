@@ -197,6 +197,15 @@ final class HoverController {
         return ", sürünme yok sayıldı: \(Int((lastCreep - lastExtend) * 1000)) ms erken"
     }
 
+    /// Bildirim Merkezi ekrandayken yine de odaklandıysak, ölçülen alanı günlüğe yazar.
+    private func notificationNote(_ windows: [WindowInfo]) -> String {
+        guard let w = windows.first(where: NotificationCenterPanel.owns) else { return "" }
+        let area = NotificationCenterPanel.region(of: w).map {
+            "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))"
+        } ?? "okunamadı"
+        return ", Bildirim Merkezi alanı: \(area)"
+    }
+
     // MARK: - Fare durdu
 
     private func settled() {
@@ -222,7 +231,10 @@ final class HoverController {
         guard hit.key != settledKey else { return }
 
         guard case .window(let target) = hit else {
-            record(hit.key)  // menü çubuğu, Dock, masaüstü
+            record(hit.key)  // menü çubuğu, Dock, Bildirim Merkezi, masaüstü
+            if case .blocked(let w) = hit, NotificationCenterPanel.owns(w) {
+                Log.info("Durdu: Bildirim Merkezi → odak değiştirilmedi")
+            }
             return
         }
 
@@ -267,6 +279,6 @@ final class HoverController {
             return
         }
         Focuser.focusIfNeeded(target, method: settings.method,
-                              note: "Durdu: \(target.owner) #\(target.id) (\(settings.delayMs) ms hareketsiz\(creepNote()))")
+                              note: "Durdu: \(target.owner) #\(target.id) (\(settings.delayMs) ms hareketsiz\(creepNote())\(notificationNote(windows)))")
     }
 }

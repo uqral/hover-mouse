@@ -29,7 +29,7 @@ There is no Xcode, only the Command Line Tools. There is no SwiftPM package eith
 ### Working from Claude Code's Bash sandbox
 
 - The `swiftc`/`xcrun` shims fail in the sandbox. For compile checks, call the toolchain directly with ad-hoc signing:
-  `BUILD_DIR="$TMPDIR/hm-build" SWIFTC=/Library/Developer/CommandLineTools/usr/bin/swiftc SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX27.2.sdk SIGN_ID=- ./build.sh`
+  `BUILD_DIR="$TMPDIR/hm-build" SWIFTC=/Library/Developer/CommandLineTools/usr/bin/swiftc SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX27.3.sdk SIGN_ID=- ./build.sh`
   (`BUILD_DIR` because the default build folder under `~/Library/Caches` is not writable from the sandbox).
 - Do not install an ad-hoc-signed build. Run `./build.sh install` in the user's terminal, outside the sandbox. There it signs with the keychain certificate and can write to `/Applications`.
 - The following do not work inside the sandbox:
@@ -86,6 +86,8 @@ The pieces below only make sense together:
   - **candidate**: layer 0, at least 100×50 (smaller layer-0 helper windows pass through).
   - **blocker**: pop-up menu layer, main menu or status layer, owner `Dock`, or a non-zero-layer window of the frontmost app.
   - **pass-through**: high-layer windows of background apps, negative layers, alpha 0.
+
+  - **Notification Center** (`NotificationCenterPanel`, handled in `hit(at:)` before `role(of:)`): its layer-23 window covers the whole screen even for one banner, so only the area its content really covers is a blocker. That area is the union of the AX frames of the elements ≤500 pt wide inside the window, plus a 16 pt margin. `AXUIElementCopyElementAtPosition` is useless there (it returns the menu bar). This is the one AX read on the main thread, and it runs only on settle while that window is on screen (150 ms budget). `--probe` prints the area. Confirmed on macOS 27.3 for a banner (376×90) and for the open panel (408×944, the right-hand column); windows left of it still get focus.
 
   Pass-through exists because overlay apps (the user runs **DynamicLake Pro**, which covers the top of the screen) would otherwise block focusing near title bars.
 - **`Focuser`**: matches the CG window to its AX window, through private `_AXUIElementGetWindow` (looked up with `dlsym`) or by frame. It then sets `AXMain` → `AXRaise` → the app's `AXFrontmost`, waits (up to 250 ms, logged `öne geldi=N ms`) until the app is really frontmost, then sets `AXMain` + `AXRaise` again (`tekrar main=… raise=…`). Electron re-raises its last key window when it activates, so a raise sent right after `AXFrontmost` was lost.
