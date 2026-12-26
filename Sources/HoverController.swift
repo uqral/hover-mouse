@@ -245,6 +245,9 @@ final class HoverController {
             if case .blocked(let w) = hit, NotificationCenterPanel.owns(w) {
                 Log.info("Durdu: Bildirim Merkezi → odak değiştirilmedi")
             }
+            if case .blocked(let w) = hit, DockPanel.owns(w) {
+                Log.info("Durdu: Dock → odak değiştirilmedi (alan: \(DockPanel.area(of: w)))")
+            }
             return
         }
 

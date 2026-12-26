@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import QuartzCore
 
 /// Komut satırından tanı: pencere tespitinin doğru çalışıp çalışmadığını gösterir.
 enum Probe {
@@ -26,6 +27,13 @@ enum Probe {
         for w in windows where NotificationCenterPanel.owns(w) {
             print("")
             print("Bildirim Merkezi alanı: \(NotificationCenterPanel.region(of: w).map { "\($0)" } ?? "yok")")
+        }
+        for w in windows where DockPanel.owns(w) {
+            print("")
+            let start = CACurrentMediaTime()
+            let area = DockPanel.area(of: w)
+            print("Dock alanı (#\(w.id)): \(area)  [\(String(format: "%.1f", (CACurrentMediaTime() - start) * 1000)) ms]")
+            if listAll { DockPanel.dump(pid: w.pid) }
         }
         print("")
         print("Sonuç → \(WindowHitTester.hit(at: point, in: windows, frontmostPID: front))")

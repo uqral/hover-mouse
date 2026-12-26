@@ -124,11 +124,18 @@ enum WindowHitTester {
 
     /// Noktanın altındaki, kurallara göre ilk anlamlı pencere.
     static func hit(at point: CGPoint, in windows: [WindowInfo], frontmostPID: pid_t?) -> HitResult {
+        // Mission Control'de pencereler küçülüp yer değiştirir: hiçbirine odaklanma.
+        if let overlay = missionControl(windows) { return .blocked(overlay) }
         for w in windows where w.bounds.contains(point) {
             // Bildirim Merkezi'nin penceresi tüm ekranı kaplar: yalnız balonların ya da
             // açık panelin üstünde engel sayılır, saydam kısmında altına bakılır.
             if w.alpha > 0.01, NotificationCenterPanel.owns(w) {
                 if let region = NotificationCenterPanel.region(of: w), region.contains(point) { return .blocked(w) }
+                continue
+            }
+            // Dock'un penceresi de tüm ekranı kaplar: yalnız çubuğun üstünde engel sayılır.
+            if w.alpha > 0.01, DockPanel.owns(w) {
+                if DockPanel.area(of: w).contains(point) { return .blocked(w) }
                 continue
             }
             switch role(of: w, frontmostPID: frontmostPID) {
@@ -138,6 +145,15 @@ enum WindowHitTester {
             }
         }
         return .nothing
+    }
+
+    /// Mission Control / App Exposé açık mı? macOS 27'de bunları Dock değil WindowManager çizer:
+    /// açıkken ekranı kaplayan, artı katmanda (19) bir penceresi olur.
+    static func missionControl(_ windows: [WindowInfo]) -> WindowInfo? {
+        windows.first { w in
+            w.owner == "WindowManager" && w.layer > 0 && w.alpha > 0.01
+                && w.bounds.width >= 800 && w.bounds.height >= 600
+        }
     }
 
     /// Odak başka yere geçince kapanan başlatıcı panelleri.
