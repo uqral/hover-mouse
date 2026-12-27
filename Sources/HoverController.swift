@@ -60,6 +60,13 @@ final class HoverController {
     private var lastPoint: CGPoint?
     /// Bu hareket başlamadan önce farenin durduğu yer.
     private var restPoint: CGPoint?
+    /// Dock yanıt vermeyince fare dururken yeniden denenir: denemeler arası süre ve en çok deneme.
+    private let retryDelay: TimeInterval = 0.25
+    private let maxRetries = 4
+    private var retries = 0
+    /// Denemeler bittiği hâlde son duruşun yeri belirlenemedi: `restPoint` sonraki harekette de
+    /// korunur ki fareyi biraz oynatmak o pencereyi "yeni başlangıç" saymasın, odağı ona geçirsin.
+    private var unresolved = false
     /// Bu hareketin başladığı an (yazarken koruma için).
     private var movementStart: CFTimeInterval = 0
 
@@ -120,7 +127,9 @@ final class HoverController {
         if deadline == nil {
             // Fare duruyordu ve şimdi hareket etmeye başladı.
             movementStart = now
-            restPoint = lastPoint ?? point
+            if !unresolved { restPoint = lastPoint ?? point }
+            unresolved = false
+            retries = 0
         }
         lastPoint = point
         if deadline != nil, let anchor {
@@ -171,6 +180,7 @@ final class HoverController {
         guard let restPoint else { return }
         self.restPoint = nil
         let current = WindowHitTester.hit(at: restPoint, in: windows, frontmostPID: frontmostPID)
+        if case .unknown = current { return }
         guard current.key != settledKey else { return }
         if skippedKey != 0 && current.key == skippedKey { return }
         Log.info("Fare dururken pencere değişti → yeni başlangıç: \(current)")
@@ -186,6 +196,7 @@ final class HoverController {
     private func cancelPending() {
         deadline = nil
         anchor = nil
+        unresolved = false
     }
 
     private func hit(at point: CGPoint?) -> HitResult {
@@ -216,6 +227,22 @@ final class HoverController {
         return ", Bildirim Merkezi alanı: \(area)"
     }
 
+    /// Dock yanıt vermedi: durulan yeri kaydetmeden kısa süre sonra yeniden dene.
+    /// Sayaç kurulu kaldığı için `restPoint` ve `movementStart` bu harekete ait kalır.
+    private func retryLater(at point: CGPoint) {
+        guard retries < maxRetries else {
+            unresolved = true
+            Log.info("Durdu: Dock yanıt vermiyor → odak değiştirilmedi")
+            return
+        }
+        retries += 1
+        let now = CACurrentMediaTime()
+        anchor = point
+        anchorTime = now
+        deadline = now + retryDelay
+        arm(after: retryDelay)
+    }
+
     // MARK: - Fare durdu
 
     private func settled() {
@@ -228,6 +255,10 @@ final class HoverController {
         lastPoint = point
         let frontApp = NSWorkspace.shared.frontmostApplication
         let hit = WindowHitTester.hit(at: point, in: windows, frontmostPID: frontApp?.processIdentifier)
+        if case .unknown = hit, NSEvent.pressedMouseButtons == 0 {
+            retryLater(at: point)
+            return
+        }
         rebaseIfChanged(windows: windows, frontmostPID: frontApp?.processIdentifier)
 
         // Sürükleme / seçim sırasında odak değiştirme; ama durduğu yeri kaydet ki

@@ -22,6 +22,8 @@ enum HitResult: CustomStringConvertible {
     case window(WindowInfo)
     /// Üstte normal olmayan bir şey var: menü çubuğu, Dock, açılır pencere vb.
     case blocked(WindowInfo)
+    /// Dock'un penceresinin altındayız ama Dock yanıt vermediği için çubuğun yeri bilinmiyor.
+    case unknown(WindowInfo)
     /// Hiçbir pencere yok (masaüstü).
     case nothing
 
@@ -35,6 +37,7 @@ enum HitResult: CustomStringConvertible {
         switch self {
         case .window(let w): return "pencere: \(w)"
         case .blocked(let w): return "engel: \(w)"
+        case .unknown(let w): return "bilinmiyor (yanıt yok): \(w)"
         case .nothing: return "masaüstü / pencere yok"
         }
     }
@@ -135,7 +138,9 @@ enum WindowHitTester {
             }
             // Dock'un penceresi de tüm ekranı kaplar: yalnız çubuğun üstünde engel sayılır.
             if w.alpha > 0.01, DockPanel.owns(w) {
-                if DockPanel.area(of: w).contains(point) { return .blocked(w) }
+                let area = DockPanel.area(of: w)
+                if case .unreadable = area { return .unknown(w) }
+                if area.contains(point) { return .blocked(w) }
                 continue
             }
             switch role(of: w, frontmostPID: frontmostPID) {
