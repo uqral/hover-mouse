@@ -60,6 +60,10 @@ final class HoverController {
     private var lastPoint: CGPoint?
     /// Bu hareket başlamadan önce farenin durduğu yer.
     private var restPoint: CGPoint?
+    /// Son duruşta Dock okunamadı: `restPoint` daha karşılaştırılmadı, yeni hareket onu değiştirmesin.
+    private var restPending = false
+    /// Fare son olarak Dock çubuğunda durduysa çubuğun o anki (simgeler büyümüşken) alanı.
+    private var dockBar: CGRect?
     /// Bu hareketin başladığı an (yazarken koruma için).
     private var movementStart: CFTimeInterval = 0
 
@@ -82,6 +86,7 @@ final class HoverController {
 
     private func installMonitors() {
         guard monitors.isEmpty else { return }
+        dockBar = nil
         record(hit(at: WindowHitTester.mouseLocation()).key)
         let moves: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
         if let m = NSEvent.addGlobalMonitorForEvents(matching: moves, handler: { [weak self] event in
@@ -120,7 +125,8 @@ final class HoverController {
         if deadline == nil {
             // Fare duruyordu ve şimdi hareket etmeye başladı.
             movementStart = now
-            restPoint = lastPoint ?? point
+            if !restPending { restPoint = lastPoint ?? point }
+            restPending = false
         }
         lastPoint = point
         if deadline != nil, let anchor {
@@ -170,7 +176,11 @@ final class HoverController {
     private func rebaseIfChanged(windows: [WindowInfo], frontmostPID: pid_t?) {
         guard let restPoint else { return }
         self.restPoint = nil
+        // Fare Dock'tan geliyor. Simgeler küçülünce (ya da Dock gizlenince) o noktaya arkadaki pencere
+        // denk gelir; değişen Dock'tur, pencere değil. Arkadaki pencereye geçince odak gelsin.
+        if let dockBar, dockBar.contains(restPoint) { return }
         let current = WindowHitTester.hit(at: restPoint, in: windows, frontmostPID: frontmostPID)
+        if dockArea(at: current) == .unreadable { return }
         guard current.key != settledKey else { return }
         if skippedKey != 0 && current.key == skippedKey { return }
         Log.info("Fare dururken pencere değişti → yeni başlangıç: \(current)")
@@ -186,6 +196,13 @@ final class HoverController {
     private func cancelPending() {
         deadline = nil
         anchor = nil
+        restPending = false
+    }
+
+    /// Dock'un penceresine takıldıysa Dock'un o anki alanı (az önce okundu, önbellekten gelir).
+    private func dockArea(at hit: HitResult) -> DockPanel.Area? {
+        guard case .blocked(let w) = hit, DockPanel.owns(w) else { return nil }
+        return DockPanel.area(of: w)
     }
 
     private func hit(at point: CGPoint?) -> HitResult {
@@ -228,7 +245,15 @@ final class HoverController {
         lastPoint = point
         let frontApp = NSWorkspace.shared.frontmostApplication
         let hit = WindowHitTester.hit(at: point, in: windows, frontmostPID: frontApp?.processIdentifier)
+        let dock = dockArea(at: hit)
+        if dock == .unreadable {
+            // Altında ne olduğunu bilmiyoruz: durulan yeri kaydetme, fare oynayınca yeniden bak.
+            restPending = restPoint != nil
+            Log.info("Durdu: Dock yanıt vermedi → odak değiştirilmedi, fare oynayınca yeniden bakılacak")
+            return
+        }
         rebaseIfChanged(windows: windows, frontmostPID: frontApp?.processIdentifier)
+        if case .bar(let r)? = dock { dockBar = r } else { dockBar = nil }
 
         // Sürükleme / seçim sırasında odak değiştirme; ama durduğu yeri kaydet ki
         // bırakınca odak atlamasın.
@@ -245,9 +270,7 @@ final class HoverController {
             if case .blocked(let w) = hit, NotificationCenterPanel.owns(w) {
                 Log.info("Durdu: Bildirim Merkezi → odak değiştirilmedi")
             }
-            if case .blocked(let w) = hit, DockPanel.owns(w) {
-                Log.info("Durdu: Dock → odak değiştirilmedi (alan: \(DockPanel.area(of: w)))")
-            }
+            if let dock { Log.info("Durdu: Dock → odak değiştirilmedi (alan: \(dock))") }
             return
         }
 

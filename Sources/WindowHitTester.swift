@@ -148,12 +148,30 @@ enum WindowHitTester {
     }
 
     /// Mission Control / App Exposé açık mı? macOS 27'de bunları Dock değil WindowManager çizer:
-    /// açıkken ekranı kaplayan, artı katmanda (19) bir penceresi olur.
+    /// açıkken bir ekranı tam kaplayan, 19. (açılıp kapanırken 18.) katmanda bir penceresi olur.
+    /// WindowManager'ın öbür pencereleri (pencere döşeme, Sahne Yöneticisi) buna takılmamalı:
+    /// sürekli açık kalan biri uygulamayı her yerde durdururdu.
     static func missionControl(_ windows: [WindowInfo]) -> WindowInfo? {
         windows.first { w in
-            w.owner == "WindowManager" && w.layer > 0 && w.alpha > 0.01
-                && w.bounds.width >= 800 && w.bounds.height >= 600
+            w.owner == "WindowManager" && (18...19).contains(w.layer) && w.alpha > 0.01
+                && coversDisplay(w.bounds)
         }
+    }
+
+    /// Bu alan ekranlardan birini tam kaplıyor mu?
+    static func coversDisplay(_ r: CGRect, displays: [CGRect] = displayBounds()) -> Bool {
+        displays.contains { d in
+            abs(r.minX - d.minX) < 2 && abs(r.minY - d.minY) < 2
+                && abs(r.width - d.width) < 2 && abs(r.height - d.height) < 2
+        }
+    }
+
+    /// Ekranların yerleri (CGWindowList ile aynı koordinat sistemi).
+    static func displayBounds() -> [CGRect] {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).map(CGDisplayBounds)
     }
 
     /// Odak başka yere geçince kapanan başlatıcı panelleri.

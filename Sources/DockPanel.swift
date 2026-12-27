@@ -7,16 +7,19 @@ import QuartzCore
 /// saydam bir penceresi vardır. Çubuğun gerçek yeri yalnız Erişilebilirlik ağacından okunabiliyor.
 /// Ana iş parçacığında, yalnız fare durunca ve bu pencere ekrandayken çalışır.
 enum DockPanel {
-    enum Area: CustomStringConvertible {
+    enum Area: Equatable, CustomStringConvertible {
         /// Yalnız Dock çubuğu (ve büyüyen simgeler).
         case bar(CGRect)
-        /// Alan okunamadı ya da Dock çubuktan başka bir şey gösteriyor: her yer engel.
+        /// Dock çubuktan başka bir şey de gösteriyor (⌘Tab değiştiricisi gibi): her yer engel.
         case everything(String)
+        /// Dock zamanında yanıt vermedi. Her yer engel sayılır ama bu geçicidir: `HoverController`
+        /// durulan yeri kaydetmez, fare yeniden oynayınca odak geçebilir.
+        case unreadable
 
         func contains(_ point: CGPoint) -> Bool {
             switch self {
             case .bar(let r): return r.contains(point)
-            case .everything: return true
+            case .everything, .unreadable: return true
             }
         }
 
@@ -24,6 +27,7 @@ enum DockPanel {
             switch self {
             case .bar(let r): return "\(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))x\(Int(r.height))"
             case .everything(let why): return "tüm ekran (\(why))"
+            case .unreadable: return "tüm ekran (okunamadı)"
             }
         }
     }
@@ -35,8 +39,11 @@ enum DockPanel {
     /// Aynı duruşta birden çok sorulduğu için kısa süre saklanır.
     private static var cached: (pid: pid_t, time: CFTimeInterval, area: Area)?
 
-    /// Dock'un kendi katmanındaki penceresi mi? (Dock menüleri başka katmandadır.)
-    static func owns(_ w: WindowInfo) -> Bool { w.owner == "Dock" && w.layer == layer }
+    /// Dock'un kendi katmanında, bir ekranı tam kaplayan penceresi mi? (Dock menüleri başka
+    /// katmandadır.) Daha küçük bir Dock penceresi `role(of:)`'ta olduğu gibi engel sayılır.
+    static func owns(_ w: WindowInfo) -> Bool {
+        w.owner == "Dock" && w.layer == layer && WindowHitTester.coversDisplay(w.bounds)
+    }
 
     static func area(of w: WindowInfo) -> Area {
         let now = CACurrentMediaTime()
@@ -50,18 +57,22 @@ enum DockPanel {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.1)
         guard let children = attribute(app, kAXChildrenAttribute) as? [AXUIElement], !children.isEmpty else {
-            return .everything("okunamadı")
+            return .unreadable
         }
+        // Çubuk tek bir listedir. ⌘Tab değiştiricisi açıkken Dock ikinci bir liste daha gösterir;
+        // o sırada hiçbir yerde odak değişmemeli, yoksa kullanıcının seçtiği uygulamadan geri alınır.
+        guard children.count == 1 else { return .everything("çubuk dışında öğe var") }
         let limit = CACurrentMediaTime() + budget
         var bar = CGRect.null
         for child in children {
             AXUIElementSetMessagingTimeout(child, 0.1)
-            // Çubuk tek bir listedir. Yanında başka bir öğe varsa (eski macOS'lerde Mission
-            // Control'ü Dock çiziyordu) güvenli tarafta kalıp her yeri engel say.
-            guard attribute(child, kAXRoleAttribute) as? String == kAXListRole else {
-                return .everything("çubuk dışında öğe var")
-            }
-            if let f = frame(child) { bar = bar.union(f) }
+            guard let role = attribute(child, kAXRoleAttribute) as? String else { return .unreadable }
+            // Liste değilse (eski macOS'lerde Mission Control'ü Dock çiziyordu) güvenli tarafta
+            // kalıp her yeri engel say.
+            guard role == kAXListRole else { return .everything("çubuk dışında öğe var") }
+            // Çubuğun çerçevesi okunamadıysa simgelerin bir kısmını bütün çubuk sanma.
+            guard let f = frame(child) else { return .unreadable }
+            bar = bar.union(f)
             // Üzerine gelince büyüyen simgeler çubuğun dışına taşar.
             for item in attribute(child, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
                 guard CACurrentMediaTime() < limit else { break }
@@ -69,7 +80,7 @@ enum DockPanel {
                 if let f = frame(item), f.width > 1, f.height > 1 { bar = bar.union(f) }
             }
         }
-        guard !bar.isNull, !bar.isEmpty else { return .everything("okunamadı") }
+        guard !bar.isNull, !bar.isEmpty else { return .unreadable }
         return .bar(bar.insetBy(dx: -margin, dy: -margin))
     }
 
